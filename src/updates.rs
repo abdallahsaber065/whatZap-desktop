@@ -82,6 +82,7 @@ fn http_client() -> Result<reqwest::blocking::Client> {
 
 /// An updater on the proxy-aware reqwest client.
 pub fn updater() -> Result<Updater> {
+    crate::proxy::https_ready();
     let mut builder = reqwest::blocking::Client::builder();
     if let Some(proxy) = crate::proxy::reqwest_proxy() {
         builder = builder.proxy(proxy);

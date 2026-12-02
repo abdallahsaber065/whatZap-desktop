@@ -21,6 +21,10 @@
   Support, bug reports, release notes, and community discussions on the <a href="https://discord.gg/8MnXbuKWaq"><strong>ZapFast Plus Discord Server</strong></a>.
 </p>
 
+The interface is available in English, Chinese (Simplified and Traditional),
+Dutch, French, German, Indonesian, Italian, Javanese, Polish, Portuguese
+(Brazil and Portugal), Russian, Spanish, Sundanese, and Turkish.
+
 ## Install on Arch Linux
 
 ```sh

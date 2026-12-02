@@ -1135,6 +1135,7 @@ impl StyleEmojiPlugin {
                     ClippedShape {
                         clip_rect: clipped.clip_rect,
                         shape: picture,
+                        transform_after_tessellation: clipped.transform_after_tessellation,
                     },
                 ));
             }

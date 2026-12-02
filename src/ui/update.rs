@@ -55,9 +55,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         .corner_radius(CornerRadius::same(theme::RADIUS + 6))
         .inner_margin(Margin::same(24))
         .shadow(palette.modal_shadow());
-
     egui::Window::new(gettext(locale, "New update available"))
-        .id(egui::Id::new("zapfast-update"))
+        .id(egui::Id::unique("zapfast-update"))
         .order(egui::Order::Foreground)
         .title_bar(false)
         .resizable(false)

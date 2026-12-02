@@ -125,7 +125,7 @@ pub fn show_pin_pad(
             let count_label = format!("{} / {}", digits.len(), MAX_PIN_DIGITS);
             dots_response.widget_info(|| {
                 egui::WidgetInfo::labeled(
-                    egui::WidgetType::TextEdit,
+                    egui::Role::TextInput,
                     enabled && ui.is_enabled(),
                     format!("{}: {count_label}", gettext(locale, "PIN")),
                 )

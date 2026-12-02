@@ -313,7 +313,7 @@ const TITLE_MIN_CONTENT: f32 = 220.0;
 
 /// Where the settings column was laid out, for layout tests.
 pub fn column_id() -> egui::Id {
-    egui::Id::new("settings-column")
+    egui::Id::unique("settings-column")
 }
 
 /// The search field above the settings. Ctrl+F focuses it.
@@ -323,7 +323,7 @@ fn search(app: &mut App, ui: &mut egui::Ui) {
     let response = widgets::search_field(
         ui,
         &palette,
-        egui::Id::new(SEARCH_ID),
+        egui::Id::unique(SEARCH_ID),
         &mut text,
         &crate::i18n::gettext(app.locale, "Search settings"),
         ui.available_width(),
@@ -472,7 +472,7 @@ fn sections(app: &App) -> Vec<Section> {
             let label = crate::i18n::gettext(app.locale, "Keep chats archived");
             response.widget_info(|| {
                 egui::WidgetInfo::selected(
-                    egui::WidgetType::Checkbox,
+                    egui::Role::CheckBox,
                     ui.is_enabled(),
                     keep,
                     label.as_ref(),
@@ -511,11 +511,11 @@ fn sections(app: &App) -> Vec<Section> {
         translated(locale, "Locked chats code"),
         chat_lock_desc,
         move |ui, app| {
-            let open_id = egui::Id::new("settings-chat-lock-open");
-            let method_id = egui::Id::new("settings-chat-lock-method");
-            let code_id = egui::Id::new("settings-chat-lock-code");
-            let pattern_id = egui::Id::new("settings-chat-lock-pattern");
-            let err_id = egui::Id::new("settings-chat-lock-error");
+            let open_id = egui::Id::unique("settings-chat-lock-open");
+            let method_id = egui::Id::unique("settings-chat-lock-method");
+            let code_id = egui::Id::unique("settings-chat-lock-code");
+            let pattern_id = egui::Id::unique("settings-chat-lock-pattern");
+            let err_id = egui::Id::unique("settings-chat-lock-error");
             let open: bool = ui.data_mut(|data| data.get_temp(open_id).unwrap_or(false));
             if app.settings.chat_lock_code_hash.is_some()
                 && theme::soft_button(
@@ -908,7 +908,7 @@ fn sections(app: &App) -> Vec<Section> {
                 let label = crate::i18n::gettext(app.locale, "Start at login");
                 response.widget_info(|| {
                     egui::WidgetInfo::selected(
-                        egui::WidgetType::Checkbox,
+                        egui::Role::CheckBox,
                         ui.is_enabled(),
                         enabled,
                         label.as_ref(),
@@ -957,7 +957,7 @@ fn sections(app: &App) -> Vec<Section> {
         ),
     };
     system.row(translated(locale, "Proxy"), description, move |ui, app| {
-        let id = egui::Id::new("settings-proxy-draft");
+        let id = egui::Id::unique("settings-proxy-draft");
         let mut draft = ui
             .data(|data| data.get_temp::<String>(id))
             .unwrap_or_else(|| app.settings.proxy.clone());
@@ -1258,7 +1258,7 @@ fn app_lock_form(ui: &mut egui::Ui, app: &mut App) {
         let wrong_current = form.error == Some(FormError::WrongCurrent);
         match form.current_method {
             LockMethod::Password => {
-                let id = egui::Id::new("app-lock-current");
+                let id = egui::Id::unique("app-lock-current");
                 submit |= ui.memory(|memory| memory.has_focus(id))
                     && ui.input_mut(|input| {
                         input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
@@ -1288,7 +1288,7 @@ fn app_lock_form(ui: &mut egui::Ui, app: &mut App) {
                     ui,
                     &palette,
                     locale,
-                    egui::Id::new("app-lock-current-pin"),
+                    egui::Id::unique("app-lock-current-pin"),
                     &mut form.current,
                     !busy,
                     wrong_current,
@@ -1309,7 +1309,7 @@ fn app_lock_form(ui: &mut egui::Ui, app: &mut App) {
                     ui,
                     &palette,
                     locale,
-                    egui::Id::new("app-lock-current-pattern"),
+                    egui::Id::unique("app-lock-current-pattern"),
                     &mut form.current_pattern_nodes,
                     !busy,
                     wrong_current,
@@ -1576,7 +1576,7 @@ fn theme_picker(ui: &mut egui::Ui, app: &mut App) {
         );
         response.response.widget_info(|| {
             let mut info = egui::WidgetInfo::labeled(
-                egui::WidgetType::ComboBox,
+                egui::Role::ComboBox,
                 ui.is_enabled(),
                 crate::i18n::gettext(app.locale, "Theme"),
             );
@@ -1888,7 +1888,7 @@ fn wallpaper_color_button(
     let response = ui.add(button).on_hover_text(label.as_str());
     response.widget_info(|| {
         egui::WidgetInfo::selected(
-            egui::WidgetType::Button,
+            egui::Role::Button,
             ui.is_enabled(),
             color == selected,
             label.as_str(),
@@ -2066,7 +2066,7 @@ fn account(app: &mut App, ui: &mut egui::Ui) {
         .map(crate::util::phone)
         .unwrap_or_else(|| me.clone());
     // The name and About being edited; `None` while not editing.
-    let draft_id = ui.id().with("profile_draft");
+    let draft_id = ui.scope_id().with("profile_draft");
     let mut draft: Option<(String, String)> = ui.data_mut(|data| data.get_temp(draft_id));
     let mut submitted = false;
     ui.horizontal(|ui| {
@@ -2333,7 +2333,7 @@ fn custom_titlebar_switch(ui: &mut egui::Ui, app: &mut App) {
     let response = widgets::switch(ui, &palette, &mut value);
     theme::reveal_focus(&response);
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), value, &label)
+        egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), value, &label)
     });
     if response.changed() {
         app.actions.push(Action::SetCustomTitlebar(value));
@@ -2354,7 +2354,7 @@ fn toggle(
         let response = widgets::switch(ui, &palette, &mut value);
         theme::reveal_focus(&response);
         response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), value, label)
+            egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), value, label)
         });
         changed = response.changed();
     });
@@ -2378,7 +2378,7 @@ fn account_toggle(
         let response = widgets::switch(ui, &palette, &mut value);
         theme::reveal_focus(&response);
         response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), value, label)
+            egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), value, label)
         });
         changed = response.changed();
     });
@@ -2511,7 +2511,7 @@ fn privacy_control(ui: &mut egui::Ui, app: &mut App, kind: PrivacyKind) {
             );
             response.response.widget_info(|| {
                 let mut info = egui::WidgetInfo::labeled(
-                    egui::WidgetType::ComboBox,
+                    egui::Role::ComboBox,
                     ui.is_enabled(),
                     kind.label(locale),
                 );
@@ -2544,12 +2544,7 @@ fn theme_option(ui: &mut egui::Ui, palette: &theme::Palette, text: &str, selecte
         );
     }
     response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::WidgetType::SelectableLabel,
-            ui.is_enabled(),
-            selected,
-            text,
-        )
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, text)
     });
     response.clicked()
 }
