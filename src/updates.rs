@@ -14,8 +14,8 @@ pub use fastframe_update::{
 use fastframe_update::{MacConfig, ReqwestTransport, UpdateConfig};
 use sha2::{Digest, Sha256};
 
-/// ZapFast Plus fork releases; pointed at the personal fork so official
-/// upstream releases never overwrite fork builds.
+/// ZapFast Plus personal fork releases; signed with the fork's Ed25519 key
+/// and pointed at `abdallahsaber065/zapfast-plus`.
 pub const CONFIG: UpdateConfig = UpdateConfig {
     legacy_names: &[],
     macos: MacConfig {
@@ -23,10 +23,10 @@ pub const CONFIG: UpdateConfig = UpdateConfig {
         executable_names: &["zapfast"],
         legacy_bundle_names: &["ZapFast.app", "FastsApp.app"],
     },
-    publisher_key: None,
+    publisher_key: Some(include_str!("../assets/update-public-key.hex")),
     additional_publisher_keys: &[],
     ..UpdateConfig::new(
-        "lucasapolinarioo/zapfast-plus",
+        "abdallahsaber065/zapfast-plus",
         "ZapFast Plus",
         "zapfast",
         env!("CARGO_PKG_VERSION"),
@@ -34,8 +34,8 @@ pub const CONFIG: UpdateConfig = UpdateConfig {
 };
 
 /// How a non-fastframe-managed copy (such as a user-installed Linux binary,
-/// `.deb`, `.rpm`, Flatpak, or non-writable Linux install) downloads and applies
-/// a release automatically without touching user data.
+/// `.deb`, `.rpm`, or Flatpak) downloads and applies a verified release
+/// without bypassing the system package manager.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DistroStrategy {
     /// Writable Linux binary outside system directories (e.g. `~/.local/bin/zapfast`).
@@ -49,9 +49,6 @@ pub enum DistroStrategy {
     LinuxRpm { arch: &'static str },
     /// Flatpak bundle updated via `flatpak install --user`.
     LinuxFlatpak,
-    /// Fallback for immutable/Arch/read-only Linux installs: downloads the latest
-    /// AppImage into `~/Applications` and launches it, keeping the same profile.
-    LinuxAppImageFallback { dest_dir: PathBuf, arch: &'static str },
 }
 
 /// A detected OS/distro update plan when `fastframe_update` cannot self-replace directly.
@@ -90,79 +87,14 @@ pub fn updater() -> Result<Updater> {
     Ok(Updater::new(CONFIG, ReqwestTransport::new(builder)?))
 }
 
-#[derive(serde::Deserialize)]
-struct GithubLatestRelease {
-    tag_name: String,
-    html_url: String,
-    draft: bool,
-    prerelease: bool,
-    published_at: Option<String>,
-}
-
-fn parse_semver_tuple(raw: &str) -> Option<(u64, u64, u64)> {
-    let trimmed = raw.trim().trim_start_matches('v');
-    let core = trimmed.split(['-', '+']).next()?;
-    let mut parts = core.split('.');
-    let major = parts.next()?.parse().ok()?;
-    let minor = parts.next()?.parse().ok()?;
-    let patch = parts.next()?.parse().ok()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    Some((major, minor, patch))
-}
-
-/// Returns true when `candidate` is strictly newer than `current` (e.g. `0.23.2` > `0.23.0`).
-pub fn is_newer_version(current: &str, candidate: &str) -> bool {
-    let Some(cur) = parse_semver_tuple(current) else {
-        return false;
-    };
-    let Some(cand) = parse_semver_tuple(candidate) else {
-        return false;
-    };
-    // Ignore pre-release tags when running a stable build unless numeric core is newer.
-    if candidate.trim_start_matches('v').contains('-') && cand == cur {
-        return false;
-    }
-    cand > cur
-}
-
-/// Checks GitHub releases for a version newer than `CONFIG.current_version`.
-///
-/// Falls back to querying the GitHub Releases API directly when `CONFIG.publisher_key`
-/// is `None` (since `fastframe_update::Updater::check` rejects unsigned feeds).
+/// Checks GitHub releases for a version newer than `CONFIG.current_version`,
+/// requiring a valid Ed25519-signed manifest from [`CONFIG.publisher_key`].
 pub fn check_for_update() -> Result<Option<Release>> {
-    if CONFIG.publisher_key.is_some() {
-        return updater()?.check();
-    }
-    let client = http_client()?;
-    let url = format!(
-        "https://api.github.com/repos/{}/releases/latest",
-        CONFIG.repository
+    ensure!(
+        CONFIG.publisher_key.is_some(),
+        "Update signing public key is not configured."
     );
-    let body = client
-        .get(&url)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .context("Não foi possível consultar a última release no GitHub")?
-        .error_for_status()
-        .context("Falha HTTP ao consultar releases/latest no GitHub")?
-        .text()
-        .context("Falha ao ler resposta de releases/latest do GitHub")?;
-    let latest: GithubLatestRelease =
-        serde_json::from_str(&body).context("JSON inválido em releases/latest")?;
-    if latest.draft || latest.prerelease {
-        return Ok(None);
-    }
-    let clean_version = latest.tag_name.trim().trim_start_matches('v').to_owned();
-    if !is_newer_version(CONFIG.current_version, &clean_version) {
-        return Ok(None);
-    }
-    Ok(Some(Release {
-        version: clean_version,
-        url: latest.html_url,
-        published_at: latest.published_at,
-    }))
+    updater()?.check()
 }
 
 /// Reads the Linux distribution name from `/etc/os-release`, if available.
@@ -285,15 +217,8 @@ pub fn detect_distro_plan() -> Option<DistroPlan> {
         });
     }
 
-    // Fallback on Arch/CachyOS/system installs: download the AppImage into ~/Applications.
-    let home = std::env::var_os("HOME").map(PathBuf::from)?;
-    Some(DistroPlan {
-        label: format!("{distro_tag} · AppImage ({arch})"),
-        strategy: DistroStrategy::LinuxAppImageFallback {
-            dest_dir: home.join("Applications"),
-            arch,
-        },
-    })
+    // Package-manager / read-only system installs must be updated through the system package manager.
+    None
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -331,29 +256,12 @@ fn is_parent_writable(path: &Path) -> bool {
 pub fn distro_asset_candidates(version: &str, strategy: &DistroStrategy) -> Vec<String> {
     let clean = version.trim_start_matches('v');
     match strategy {
-        DistroStrategy::LinuxUserBinary { arch, .. } => vec![
-            format!("zapfast-v{clean}-{arch}-unknown-linux-gnu.tar.gz"),
-            format!("zapfast-{clean}-{arch}.AppImage"),
-        ],
-        DistroStrategy::LinuxDeb { arch } => vec![
-            format!("zapfast_{clean}_{arch}.deb"),
-            format!(
-                "zapfast-{clean}-{}.AppImage",
-                if *arch == "arm64" { "aarch64" } else { "x86_64" }
-            ),
-        ],
-        DistroStrategy::LinuxRpm { arch } => vec![
-            format!("zapfast-{clean}-1.{arch}.rpm"),
-            format!("zapfast-{clean}-{arch}.AppImage"),
-        ],
-        DistroStrategy::LinuxFlatpak => vec![
-            format!("zapfast-v{clean}-x86_64.flatpak"),
-            format!("zapfast-{clean}-x86_64.AppImage"),
-        ],
-        DistroStrategy::LinuxAppImageFallback { arch, .. } => vec![
-            format!("zapfast-{clean}-{arch}.AppImage"),
-            format!("zapfast-v{clean}-{arch}-unknown-linux-gnu.tar.gz"),
-        ],
+        DistroStrategy::LinuxUserBinary { arch, .. } => {
+            vec![format!("zapfast-v{clean}-{arch}-unknown-linux-gnu.tar.gz")]
+        }
+        DistroStrategy::LinuxDeb { arch } => vec![format!("zapfast_{clean}_{arch}.deb")],
+        DistroStrategy::LinuxRpm { arch } => vec![format!("zapfast-{clean}-1.{arch}.rpm")],
+        DistroStrategy::LinuxFlatpak => vec![format!("zapfast-v{clean}-x86_64.flatpak")],
     }
 }
 
@@ -392,12 +300,58 @@ pub fn parse_checksums(text: &str) -> std::collections::HashMap<String, String> 
     map
 }
 
+fn decode_ed25519_hex(hex: &str) -> Result<[u8; 32]> {
+    let hex = hex.trim();
+    ensure!(
+        hex.len() == 64 && hex.is_ascii(),
+        "Invalid embedded Ed25519 public key"
+    );
+    let mut key = [0u8; 32];
+    for (idx, byte) in key.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[idx * 2..idx * 2 + 2], 16)
+            .context("Invalid embedded Ed25519 public key")?;
+    }
+    Ok(key)
+}
+
+/// Verifies the raw 64-byte Ed25519 signature over `checksums.txt` bytes.
+pub fn verify_manifest_signature(
+    manifest_bytes: &[u8],
+    signature_bytes: &[u8],
+    primary_key_hex: &str,
+    additional_keys_hex: &[&str],
+) -> Result<()> {
+    ensure!(
+        signature_bytes.len() == 64,
+        "Invalid checksums.txt.sig length (expected 64 bytes)"
+    );
+    let mut keys = Vec::with_capacity(1 + additional_keys_hex.len());
+    keys.push(decode_ed25519_hex(primary_key_hex)?);
+    for extra in additional_keys_hex {
+        keys.push(decode_ed25519_hex(extra)?);
+    }
+    for key in keys {
+        if ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &key)
+            .verify(manifest_bytes, signature_bytes)
+            .is_ok()
+        {
+            return Ok(());
+        }
+    }
+    Err(anyhow!(
+        "The release checksums.txt.sig signature could not be verified."
+    ))
+}
+
 /// Downloads and verifies a distro-specific package from the GitHub release.
 pub fn download_distro_update(
     release: &Release,
     plan: &DistroPlan,
     mut progress: impl FnMut(u64, u64),
 ) -> Result<DistroPrepared> {
+    let primary_key = CONFIG
+        .publisher_key
+        .ok_or_else(|| anyhow!("Update signing public key is not configured."))?;
     let client = http_client()?;
     let version = release.version.trim_start_matches('v').to_owned();
     let api_url = format!(
@@ -427,20 +381,53 @@ pub fn download_distro_update(
             )
         })?;
 
-    // Fetch checksums.txt if present so we verify integrity strictly.
-    let expected_sha = if let Some(sums_asset) =
-        gh_release.assets.iter().find(|a| a.name == "checksums.txt")
-    {
-        let text = client
-            .get(&sums_asset.browser_download_url)
-            .send()
-            .and_then(|r| r.error_for_status())
-            .and_then(|r| r.text())
-            .ok();
-        text.and_then(|t| parse_checksums(&t).remove(&asset.name))
-    } else {
-        None
-    };
+    // Require both checksums.txt and checksums.txt.sig, failing closed if either
+    // is absent, unreadable, unsigned, or missing this asset's SHA-256 entry.
+    let sums_asset = gh_release
+        .assets
+        .iter()
+        .find(|a| a.name == "checksums.txt")
+        .ok_or_else(|| anyhow!("A release v{version} não contém checksums.txt."))?;
+    let sig_asset = gh_release
+        .assets
+        .iter()
+        .find(|a| a.name == "checksums.txt.sig")
+        .ok_or_else(|| anyhow!("A release v{version} não contém checksums.txt.sig."))?;
+
+    let checksums_bytes = client
+        .get(&sums_asset.browser_download_url)
+        .send()
+        .context("Falha ao baixar checksums.txt")?
+        .error_for_status()
+        .context("Erro HTTP ao baixar checksums.txt")?
+        .bytes()
+        .context("Falha ao ler checksums.txt")?;
+    let sig_bytes = client
+        .get(&sig_asset.browser_download_url)
+        .send()
+        .context("Falha ao baixar checksums.txt.sig")?
+        .error_for_status()
+        .context("Erro HTTP ao baixar checksums.txt.sig")?
+        .bytes()
+        .context("Falha ao ler checksums.txt.sig")?;
+
+    verify_manifest_signature(
+        &checksums_bytes,
+        &sig_bytes,
+        primary_key,
+        CONFIG.additional_publisher_keys,
+    )?;
+
+    let checksums_text = std::str::from_utf8(&checksums_bytes)
+        .context("checksums.txt não está em UTF-8 válido")?;
+    let expected_sha = parse_checksums(checksums_text)
+        .remove(&asset.name)
+        .ok_or_else(|| {
+            anyhow!(
+                "checksums.txt não possui entrada SHA-256 para {}.",
+                asset.name
+            )
+        })?;
 
     let staging_dir = std::env::temp_dir().join(format!(
         "zapfast-plus-update-{version}-{}",
@@ -475,50 +462,22 @@ pub fn download_distro_update(
     out.flush()?;
     drop(out);
 
-    if let Some(expected) = expected_sha {
-        let actual: String = hasher
-            .finalize()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        ensure!(
-            actual == expected,
+    let actual: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if actual != expected_sha {
+        let _ = fs::remove_dir_all(&staging_dir);
+        return Err(anyhow!(
             "Falha na verificação SHA-256 do arquivo baixado ({}).",
             asset.name
-        );
+        ));
     }
-
-    // If the release lacked a .deb/.rpm and we fell back to an AppImage, adjust strategy.
-    let strategy = if asset.name.ends_with(".AppImage") {
-        match &plan.strategy {
-            DistroStrategy::LinuxAppImageFallback { dest_dir, arch } => {
-                DistroStrategy::LinuxAppImageFallback {
-                    dest_dir: dest_dir.clone(),
-                    arch,
-                }
-            }
-            _ => {
-                let home = std::env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .unwrap_or_else(std::env::temp_dir);
-                let arch = if asset.name.contains("aarch64") {
-                    "aarch64"
-                } else {
-                    "x86_64"
-                };
-                DistroStrategy::LinuxAppImageFallback {
-                    dest_dir: home.join("Applications"),
-                    arch,
-                }
-            }
-        }
-    } else {
-        plan.strategy.clone()
-    };
 
     Ok(DistroPrepared {
         version,
-        strategy,
+        strategy: plan.strategy.clone(),
         staged_file,
         staging_dir,
     })
@@ -607,7 +566,7 @@ pub fn apply_distro_update(prepared: DistroPrepared, arguments: Vec<String>) -> 
                 "if command -v dnf >/dev/null 2>&1; then\n\
                    pkexec dnf install -y {rpm}\n\
                  elif command -v zypper >/dev/null 2>&1; then\n\
-                   pkexec zypper --non-interactive install --allow-unsigned-rpm {rpm}\n\
+                   pkexec zypper --non-interactive install {rpm}\n\
                  else\n\
                    pkexec rpm -Uvh {rpm}\n\
                  fi\n\
@@ -628,21 +587,6 @@ pub fn apply_distro_update(prepared: DistroPrepared, arguments: Vec<String>) -> 
                  fi\n\
                  rm -rf {}\n",
                 shell_quote(&staging.to_string_lossy()),
-            ));
-        }
-        DistroStrategy::LinuxAppImageFallback { dest_dir, .. } => {
-            fs::create_dir_all(&dest_dir)?;
-            let name = staged
-                .file_name()
-                .ok_or_else(|| anyhow!("Nome de AppImage inválido"))?;
-            let target = dest_dir.join(name);
-            fs::copy(&staged, &target).context("Falha ao copiar AppImage para ~/Applications")?;
-            fs::set_permissions(&target, fs::Permissions::from_mode(0o755))?;
-            script.push_str(&format!(
-                "rm -rf {}\n\
-                 nohup {} {extra_args} >/dev/null 2>&1 &\n",
-                shell_quote(&staging.to_string_lossy()),
-                shell_quote(&target.to_string_lossy()),
             ));
         }
     }
@@ -691,12 +635,15 @@ fn find_binary_named(root: &Path, name: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
 
     #[test]
     fn update_config_is_valid() {
         CONFIG.validate().unwrap();
         assert_eq!(CONFIG.current_version, env!("CARGO_PKG_VERSION"));
         assert_eq!(CONFIG.slug, "zapfast");
+        assert_eq!(CONFIG.repository, "abdallahsaber065/zapfast-plus");
+        assert!(CONFIG.publisher_key.is_some());
         assert!(CONFIG.macos.bundle_ids.contains(&"me.paolino.fastsapp"));
     }
 
@@ -714,9 +661,9 @@ mod tests {
         assert_eq!(parsed.get("zapfast_0.23.0_amd64.deb"), Some(&hash));
 
         let deb = distro_asset_candidates("v0.23.0", &DistroStrategy::LinuxDeb { arch: "amd64" });
-        assert_eq!(deb[0], "zapfast_0.23.0_amd64.deb");
+        assert_eq!(deb, vec!["zapfast_0.23.0_amd64.deb"]);
         let rpm = distro_asset_candidates("0.23.0", &DistroStrategy::LinuxRpm { arch: "x86_64" });
-        assert_eq!(rpm[0], "zapfast-0.23.0-1.x86_64.rpm");
+        assert_eq!(rpm, vec!["zapfast-0.23.0-1.x86_64.rpm"]);
         let bin = distro_asset_candidates(
             "0.23.0",
             &DistroStrategy::LinuxUserBinary {
@@ -724,16 +671,27 @@ mod tests {
                 arch: "x86_64",
             },
         );
-        assert_eq!(bin[0], "zapfast-v0.23.0-x86_64-unknown-linux-gnu.tar.gz");
+        assert_eq!(bin, vec!["zapfast-v0.23.0-x86_64-unknown-linux-gnu.tar.gz"]);
     }
 
     #[test]
-    fn compares_release_versions_cleanly() {
-        assert!(is_newer_version("0.23.0", "v0.23.1"));
-        assert!(is_newer_version("0.23.1", "0.24.0"));
-        assert!(is_newer_version("0.23.1", "1.0.0"));
-        assert!(!is_newer_version("0.23.1", "v0.23.1"));
-        assert!(!is_newer_version("0.23.2", "v0.23.1"));
-        assert!(!is_newer_version("0.23.1", "v0.23.1-rc1"));
+    fn verifies_ed25519_manifest_signature_and_rejects_tampering() {
+        let pair = Ed25519KeyPair::from_seed_unchecked(&[7u8; 32]).unwrap();
+        let pub_hex: String = pair
+            .public_key()
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let manifest = b"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  zapfast.deb\n";
+        let sig = pair.sign(manifest);
+
+        assert!(verify_manifest_signature(manifest, sig.as_ref(), &pub_hex, &[]).is_ok());
+
+        let mut tampered = manifest.to_vec();
+        tampered[0] ^= 1;
+        assert!(verify_manifest_signature(&tampered, sig.as_ref(), &pub_hex, &[]).is_err());
+        assert!(verify_manifest_signature(manifest, &[], &pub_hex, &[]).is_err());
+        assert!(verify_manifest_signature(manifest, sig.as_ref(), &"00".repeat(32), &[]).is_err());
     }
 }

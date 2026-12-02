@@ -2812,6 +2812,8 @@ pub enum Dialog {
     GbHistoryTransfer,
     /// Active and queued attachment downloads manager (module 42).
     GbDownloads,
+    /// Asks user consent before downloading the pinned, SHA-256 verified FFmpeg build.
+    GbConfirmFfmpegDownload,
     /// Asks before joining a call link, whose text or button may say
     /// something else, since joining turns on the microphone (and the
     /// camera for a video link).
@@ -3864,6 +3866,8 @@ pub enum Action {
     GbBrowserForward,
     /// Reloads the current page in the integrated browser.
     GbBrowserReload,
+    /// Confirms downloading the pinned, SHA-256 verified FFmpeg build when none is found locally.
+    GbConfirmFfmpegDownload,
     /// Changes the active emoji rendering style at runtime (module 47).
     GbSetEmojiStyle(crate::emoji::EmojiStyle),
     /// Opens a folder picker for a custom emoji image directory (module 47).

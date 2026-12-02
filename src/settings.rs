@@ -720,11 +720,20 @@ impl Settings {
                 Ok(mut settings) => {
                     settings.migrate();
                     settings.fold_legacy_media_pause();
-                    if let Some(code) = settings.chat_lock_code.take() {
-                        settings.set_chat_lock_code(Some(&code));
-                        if let Err(error) = settings.save(path) {
-                            log::warn!("could not replace the legacy locked-chat code: {error}");
-                        }
+                    let had_legacy_plain = settings.gb.encrypted_content.is_none()
+                        && (!settings.gb.scheduled_messages.is_empty()
+                            || !settings.gb.reminders.is_empty()
+                            || !settings.gb.auto_reply_rules.is_empty()
+                            || !settings.gb.quick_replies.is_empty());
+                    settings.gb.unseal_sensitive_content();
+                    let took_legacy_lock = settings.chat_lock_code.take();
+                    if let Some(ref code) = took_legacy_lock {
+                        settings.set_chat_lock_code(Some(code));
+                    }
+                    if (had_legacy_plain || took_legacy_lock.is_some())
+                        && let Err(error) = settings.save(path)
+                    {
+                        log::warn!("could not migrate legacy settings fields: {error}");
                     }
                     settings
                 }
@@ -762,11 +771,15 @@ impl Settings {
     /// system plus a mark, so older releases still read the file.
     fn to_file(&self) -> std::io::Result<serde_json::Value> {
         let mut value = serde_json::to_value(self).map_err(std::io::Error::other)?;
-        if self.theme == ThemeChoice::Messages
-            && let Some(fields) = value.as_object_mut()
-        {
-            fields.insert("theme".into(), serde_json::to_value(ThemeChoice::System)?);
-            fields.insert("messages_theme".into(), true.into());
+        if let Some(fields) = value.as_object_mut() {
+            if self.theme == ThemeChoice::Messages {
+                fields.insert("theme".into(), serde_json::to_value(ThemeChoice::System)?);
+                fields.insert("messages_theme".into(), true.into());
+            }
+            if let Some(gb_obj) = fields.get_mut("gb").and_then(|v| v.as_object_mut()) {
+                let sealed = self.gb.seal_sensitive_content()?;
+                gb_obj.insert("encrypted_content".into(), serde_json::Value::String(sealed));
+            }
         }
         Ok(value)
     }
@@ -1600,5 +1613,77 @@ mod giphy_tests {
             assert_eq!(limit.applies(false), direct, "{limit:?} for direct chats");
             assert_eq!(limit.applies(true), group, "{limit:?} for groups");
         }
+    }
+
+    #[test]
+    fn gb_message_content_is_encrypted_at_rest_and_migrates_legacy_plaintext() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+
+        let mut settings = Settings::default();
+        settings.gb.scheduled_messages.push(crate::gb::ScheduledMessage {
+            id: 1,
+            chat: "15551234567@s.whatsapp.net".into(),
+            chat_label: "Alice".into(),
+            text: "super-secret-scheduled-body".into(),
+            send_at: 1_800_000_000,
+        });
+        settings.gb.reminders.push(crate::gb::MessageReminder {
+            id: 2,
+            chat: "15551234567@s.whatsapp.net".into(),
+            chat_label: "Alice".into(),
+            message_id: "m1".into(),
+            preview: "secret-reminder-preview".into(),
+            remind_at: 1_800_000_500,
+        });
+        settings.gb.auto_reply_rules.push(crate::gb::AutoReplyRule {
+            id: 3,
+            keyword: "secret-keyword".into(),
+            reply: "secret-auto-reply".into(),
+            enabled: true,
+            allow_groups: false,
+            start_hour: 0,
+            end_hour: 23,
+        });
+        settings.save(&path).unwrap();
+
+        let on_disk = std::fs::read_to_string(&path).unwrap();
+        assert!(!on_disk.contains("super-secret-scheduled-body"));
+        assert!(!on_disk.contains("secret-reminder-preview"));
+        assert!(!on_disk.contains("secret-keyword"));
+        assert!(!on_disk.contains("secret-auto-reply"));
+        assert!(on_disk.contains("ZFENC1:"));
+
+        let loaded = Settings::load(&path);
+        assert_eq!(loaded.gb.scheduled_messages.len(), 1);
+        assert_eq!(
+            loaded.gb.scheduled_messages[0].text,
+            "super-secret-scheduled-body"
+        );
+        assert_eq!(loaded.gb.reminders.len(), 1);
+        assert_eq!(loaded.gb.reminders[0].preview, "secret-reminder-preview");
+        assert_eq!(loaded.gb.auto_reply_rules.len(), 1);
+        assert_eq!(loaded.gb.auto_reply_rules[0].reply, "secret-auto-reply");
+
+        // Legacy plaintext settings migrate to encrypted format on load.
+        let legacy_path = dir.path().join("legacy_settings.json");
+        std::fs::write(
+            &legacy_path,
+            r#"{
+              "gb": {
+                "quick_replies": [{"shortcut": "hi", "text": "legacy-secret-quick-reply"}]
+              }
+            }"#,
+        )
+        .unwrap();
+        let migrated = Settings::load(&legacy_path);
+        assert_eq!(migrated.gb.quick_replies.len(), 1);
+        assert_eq!(
+            migrated.gb.quick_replies[0].text,
+            "legacy-secret-quick-reply"
+        );
+        let migrated_disk = std::fs::read_to_string(&legacy_path).unwrap();
+        assert!(!migrated_disk.contains("legacy-secret-quick-reply"));
+        assert!(migrated_disk.contains("ZFENC1:"));
     }
 }

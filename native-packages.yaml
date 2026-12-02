@@ -165,7 +165,7 @@ targets:
       local: dist/zapfast-v@VERSION@-aarch64-unknown-linux-gnu.tar.gz
       release_asset: zapfast-v@VERSION@-aarch64-unknown-linux-gnu.tar.gz
 release:
-  repository: lucasapolinarioo/zapfast-plus
+  repository: abdallahsaber065/zapfast-plus
   checksums: checksums.txt
   prereleases: true
 assets:

@@ -1,11 +1,6 @@
 name: Released fixes
 
-# Settles the open issues a release fixed. release.yml publishes releases
-# with the workflow's own token, which starts no other workflows, so run
-# this by hand with the new tag after each release.
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -25,5 +20,5 @@ jobs:
     uses: crmne/copilot-triage/.github/workflows/settle.yml@v0
     secrets: inherit
     with:
-      tag: ${{ inputs.tag || github.event.release.tag_name }}
+      tag: ${{ inputs.tag }}
       dry_run: ${{ inputs.dry_run || false }}

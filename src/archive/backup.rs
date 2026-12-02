@@ -210,12 +210,22 @@ fn export_backup_with_optional_key(
         write_file_to_zip(&mut zip, "archive.db", &exported_db, db_method)?;
 
         if statuses_file.is_file() {
-            write_file_to_zip(
-                &mut zip,
+            let raw = fs::read_to_string(statuses_file)
+                .map_err(|e| format!("Could not read statuses.json: {e}"))?;
+            let plain = if crate::archive::is_encrypted_blob(&raw) {
+                crate::archive::decrypt_sensitive_text(&raw)
+                    .map_err(|e| format!("Could not decrypt statuses.json for backup: {e}"))?
+            } else {
+                raw
+            };
+            zip.start_file(
                 "statuses.json",
-                statuses_file,
-                zip::CompressionMethod::Deflated,
-            )?;
+                zip::write::SimpleFileOptions::default()
+                    .compression_method(zip::CompressionMethod::Deflated),
+            )
+            .map_err(|e| format!("Could not write statuses.json to backup: {e}"))?;
+            zip.write_all(plain.as_bytes())
+                .map_err(|e| format!("Could not write statuses.json bytes to backup: {e}"))?;
             has_statuses = true;
         }
 
@@ -542,6 +552,14 @@ pub fn finalize_restore_files(
             fs::create_dir_all(st_parent)
                 .map_err(|e| format!("Could not create statuses directory: {e}"))?;
         }
+        let raw_statuses = fs::read_to_string(src_statuses)
+            .map_err(|e| format!("Could not read staged statuses.json: {e}"))?;
+        let sealed_statuses = if crate::archive::is_encrypted_blob(&raw_statuses) {
+            raw_statuses
+        } else {
+            crate::archive::encrypt_sensitive_text(&raw_statuses)
+                .map_err(|e| format!("Could not encrypt restored statuses.json: {e}"))?
+        };
         let mut tmp = tempfile::NamedTempFile::new_in(
             statuses_file
                 .parent()
@@ -549,9 +567,8 @@ pub fn finalize_restore_files(
                 .unwrap_or_else(|| Path::new(".")),
         )
         .map_err(|e| format!("Could not stage statuses.json: {e}"))?;
-        let mut src = fs::File::open(src_statuses)
-            .map_err(|e| format!("Could not read staged statuses.json: {e}"))?;
-        io::copy(&mut src, tmp.as_file_mut())
+        tmp.as_file_mut()
+            .write_all(sealed_statuses.as_bytes())
             .map_err(|e| format!("Could not copy statuses.json: {e}"))?;
         tmp.as_file()
             .sync_all()
@@ -1230,7 +1247,12 @@ mod tests {
             fs::read(dst_stickers.join("pack1.webp")).unwrap(),
             b"webp-payload"
         );
-        assert_eq!(fs::read(&dst_statuses).unwrap(), br#"[{"id":"s1"}]"#);
+        let restored_statuses = fs::read_to_string(&dst_statuses).unwrap();
+        assert!(crate::archive::is_encrypted_blob(&restored_statuses));
+        assert_eq!(
+            crate::archive::decrypt_sensitive_text(&restored_statuses).unwrap(),
+            r#"[{"id":"s1"}]"#
+        );
     }
 
     #[test]

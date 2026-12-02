@@ -55,6 +55,72 @@ pub fn preview_url(value: &str) -> Option<String> {
     (matches!(url.scheme(), "http" | "https") && url.host_str().is_some()).then(|| url.to_string())
 }
 
+/// Whether `ip` is the machine itself or a private, link-local, or shared
+/// address that browser/preview fetches must never reach.
+pub fn is_local_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(ip) => local_v4(ip),
+        std::net::IpAddr::V6(ip) => local_v6(ip),
+    }
+}
+
+fn local_v4(ip: std::net::Ipv4Addr) -> bool {
+    let [a, b, c, _] = ip.octets();
+    ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        || ip.is_multicast()
+        || a == 0
+        || a >= 240
+        || (a == 100 && b & 0xc0 == 64)
+        || (a == 192 && b == 0 && c == 0)
+        || (a == 198 && b & 0xfe == 18)
+}
+
+fn local_v6(ip: std::net::Ipv6Addr) -> bool {
+    let seg = ip.segments();
+    let first = seg[0];
+    let embedded = |high: u16, low: u16| {
+        let [a, b] = high.to_be_bytes();
+        let [c, d] = low.to_be_bytes();
+        local_v4(std::net::Ipv4Addr::new(a, b, c, d))
+    };
+    ip.is_loopback()
+        || ip.is_unspecified()
+        || first & 0xfe00 == 0xfc00
+        || first & 0xffc0 == 0xfe80
+        || first & 0xffc0 == 0xfec0
+        || first & 0xff00 == 0xff00
+        || ip.to_ipv4_mapped().is_some_and(local_v4)
+        || seg[..6] == [0; 6]
+        || (seg[..6] == [0x64, 0xff9b, 0, 0, 0, 0] && embedded(seg[6], seg[7]))
+        || (first == 0x2002 && embedded(seg[1], seg[2]))
+}
+
+/// `localhost`, `*.localhost`, `*.local`, `*.internal`, and `*.home.arpa` in any case.
+pub fn is_local_name(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+        || host.ends_with(".home.arpa")
+}
+
+/// Whether `url` is an `http`/`https` address whose literal host is not local or private.
+pub fn literal_host_allowed(url: &reqwest::Url) -> bool {
+    if !matches!(url.scheme(), "http" | "https") {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    match host.trim_matches(['[', ']']).parse::<std::net::IpAddr>() {
+        Ok(ip) => !is_local_ip(ip),
+        Err(_) => !is_local_name(host),
+    }
+}
+
 /// The first web address in `text`, without the punctuation around it.
 pub fn first_link(text: &str) -> Option<String> {
     text.split_whitespace().find_map(|token| {

@@ -24,6 +24,112 @@ fn plaintext(path: &Path) -> Result<bool> {
     Ok(&header == HEADER)
 }
 
+const BLOB_PREFIX: &str = "ZFENC1:";
+
+/// Returns true when `text` carries the encrypted sensitive-blob prefix.
+pub fn is_encrypted_blob(text: &str) -> bool {
+    text.trim_start().starts_with(BLOB_PREFIX)
+}
+
+fn content_key() -> Result<Zeroizing<[u8; 32]>> {
+    #[cfg(test)]
+    {
+        static TEST_KEY: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
+        let key = TEST_KEY.get_or_init(|| {
+            let mut buf = [0u8; 32];
+            let _ = getrandom::fill(&mut buf);
+            buf
+        });
+        return Ok(Zeroizing::new(*key));
+    }
+    #[cfg(not(test))]
+    {
+        static CACHED_KEY: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
+        if let Some(key) = CACHED_KEY.get() {
+            return Ok(Zeroizing::new(*key));
+        }
+        let store = platform_store()?;
+        let entry = store
+            .build("rocks.zapfast.ZapFast", "gb-content-key", None)
+            .map_err(keyring_error)
+            .context("The OS keyring could not open ZapFast's content encryption key")?;
+        let key = match entry.get_secret() {
+            Ok(secret) => {
+                let secret = Zeroizing::new(secret);
+                ensure!(
+                    secret.len() == 32,
+                    "The content encryption key in the OS keyring is invalid"
+                );
+                let mut key = Zeroizing::new([0; 32]);
+                key.copy_from_slice(&secret);
+                key
+            }
+            Err(keyring_core::Error::NoEntry) => create_key(&entry)?,
+            Err(error) => {
+                return Err(keyring_error(error)).context("Unlock your OS keyring and restart ZapFast");
+            }
+        };
+        let _ = CACHED_KEY.set(*key);
+        Ok(key)
+    }
+}
+
+/// Encrypts UTF-8 sensitive application content (scheduled messages, reminders,
+/// auto-reply templates, captured statuses) with AES-256-GCM under the OS keyring key.
+pub fn encrypt_sensitive_text(plaintext: &str) -> Result<String> {
+    use base64::Engine as _;
+    use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+
+    let raw_key = content_key()?;
+    let unbound = UnboundKey::new(&AES_256_GCM, raw_key.as_ref())
+        .map_err(|_| anyhow::anyhow!("Invalid content encryption key"))?;
+    let aead = LessSafeKey::new(unbound);
+
+    let mut nonce_bytes = [0u8; 12];
+    getrandom::fill(&mut nonce_bytes).context("Could not generate encryption nonce")?;
+    let nonce = Nonce::assume_unique_for_key(nonce_bytes);
+
+    let mut in_out = plaintext.as_bytes().to_vec();
+    aead.seal_in_place_append_tag(nonce, Aad::empty(), &mut in_out)
+        .map_err(|_| anyhow::anyhow!("Could not encrypt sensitive content"))?;
+
+    let mut payload = Vec::with_capacity(nonce_bytes.len() + in_out.len());
+    payload.extend_from_slice(&nonce_bytes);
+    payload.extend_from_slice(&in_out);
+    Ok(format!(
+        "{BLOB_PREFIX}{}",
+        base64::engine::general_purpose::STANDARD.encode(&payload)
+    ))
+}
+
+/// Decrypts a `"ZFENC1:..."` blob produced by [`encrypt_sensitive_text`].
+pub fn decrypt_sensitive_text(encoded: &str) -> Result<String> {
+    use base64::Engine as _;
+    use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+
+    let b64 = encoded
+        .trim()
+        .strip_prefix(BLOB_PREFIX)
+        .ok_or_else(|| anyhow::anyhow!("Missing encrypted blob prefix"))?;
+    let mut payload = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .context("Invalid base64 in encrypted content")?;
+    ensure!(payload.len() >= 12 + 16, "Truncated encrypted content");
+
+    let (nonce_slice, ciphertext) = payload.split_at_mut(12);
+    let mut nonce_bytes = [0u8; 12];
+    nonce_bytes.copy_from_slice(nonce_slice);
+
+    let raw_key = content_key()?;
+    let unbound = UnboundKey::new(&AES_256_GCM, raw_key.as_ref())
+        .map_err(|_| anyhow::anyhow!("Invalid content encryption key"))?;
+    let aead = LessSafeKey::new(unbound);
+    let plaintext = aead
+        .open_in_place(Nonce::assume_unique_for_key(nonce_bytes), Aad::empty(), ciphertext)
+        .map_err(|_| anyhow::anyhow!("Could not decrypt sensitive content"))?;
+    String::from_utf8(plaintext.to_vec()).context("Decrypted content is not valid UTF-8")
+}
+
 pub(super) fn key_for(path: &Path) -> Result<Zeroizing<[u8; 32]>> {
     let parent = path.parent().context("Archive has no parent directory")?;
     fs::create_dir_all(parent)?;

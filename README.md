@@ -39,13 +39,26 @@ Prebuilt release for `x86_64` and `aarch64`. Also on the AUR as
 git clone https://aur.archlinux.org/zapfast-plus-bin.git && cd zapfast-plus-bin && makepkg -si
 ```
 
-Other platforms can use the [releases page](https://github.com/lucasapolinarioo/zapfast-plus/releases) or [build from source](#build-and-install-on-linux).
+Other platforms can use the [releases page](https://github.com/abdallahsaber065/zapfast-plus/releases) or [build from source](#build-and-install-on-linux).
 
 ## About this fork
 
-ZapFast Plus is an unofficial personal fork of [crmne/zapfast](https://github.com/crmne/zapfast) maintained by [Lucas Apolinário](https://github.com/lucasapolinarioo) (upstream ZapFast by [Carmine Paolino](https://paolino.me)), written in Rust with [egui](https://www.egui.rs), [fastframe](https://fastframe.dev), and [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust). It is not affiliated with ZapFast upstream, WhatsApp, or Meta.
+This is a personal fork of [lucasapolinarioo/zapfast-plus](https://github.com/lucasapolinarioo/zapfast-plus) and [crmne/zapfast](https://github.com/crmne/zapfast) (upstream ZapFast by [Carmine Paolino](https://paolino.me)), written in Rust with [egui](https://www.egui.rs), [fastframe](https://fastframe.dev), and [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust). It is not affiliated with ZapFast upstream, WhatsApp, or Meta.
 
-Original copyright, license terms, and third-party notices remain in [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). The auto-updater in `src/updates.rs` points to `lucasapolinarioo/zapfast-plus` so upstream ZapFast releases do not overwrite fork builds.
+Original copyright, license terms, and third-party notices remain in [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). The auto-updater in `src/updates.rs` points to `abdallahsaber065/zapfast-plus` and requires Ed25519-signed release manifests (`checksums.txt.sig` verified against `assets/update-public-key.hex`) so upstream or tampered releases are never installed.
+
+## Network & Outbound Connections
+
+Every outbound network connection maps to a visible feature:
+
+- **WhatsApp servers** (`whatsapp-rust`): normal messaging, calls, media, and status traffic.
+- **GitHub Releases** (`api.github.com`, `github.com/abdallahsaber065/zapfast-plus`): update checks and Ed25519-signed release downloads (when enabled).
+- **FFmpeg** (`github.com/BtbN/FFmpeg-Builds` / `github.com/eugeneware/ffmpeg-static`): only contacted if no compatible `ffmpeg` is found on the PC **and** you explicitly confirm the download dialog; downloads are pinned to immutable release tags and verified against hardcoded SHA-256 digests before extraction.
+- **Google Translate** (`translate.googleapis.com`): only contacted when you click **Translate message** on a message, sending that message's text.
+- **jsDelivr CDN** (`cdn.jsdelivr.net`): only contacted when you select a non-default downloadable emoji style (Twemoji, OpenMoji, Apple, Facebook).
+- **GIPHY** (`api.giphy.com`): only contacted during GIF search.
+- **Signal CDN** (`cdn.signal.org`): only contacted when importing a `signal.art` sticker pack.
+- **Integrated Reader Browser**: fetches user-opened public `http://`/`https://` URLs with SSRF protection blocking `localhost`, `.local`/`.internal`, loopback, RFC1918 private, link-local, and DNS-rebound local addresses.
 
 ## What this fork adds
 

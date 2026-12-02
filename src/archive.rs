@@ -20,7 +20,10 @@ pub mod cleanup;
 pub use calls::CALL_LOG_LIMIT;
 mod drafts;
 mod encryption;
-pub use encryption::{archive_key_identity, copy_archive_key, forget_archive_key};
+pub use encryption::{
+    archive_key_identity, copy_archive_key, decrypt_sensitive_text, encrypt_sensitive_text,
+    forget_archive_key, is_encrypted_blob,
+};
 mod favorites;
 pub use favorites::Favorite;
 mod labels;

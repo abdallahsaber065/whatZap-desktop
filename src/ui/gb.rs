@@ -563,7 +563,7 @@ fn productivity_section(app: &App) -> Section {
     // #16 Tradutor integrado na bolha
     s.row(
         gettext(locale, "Built-in message translator").into_owned(),
-        gettext(locale, "Adds a \"Translate\" button to each message menu and displays the translation inside the bubble.").into_owned(),
+        gettext(locale, "Adds a \"Translate\" button to each message menu (sends the selected message text to translate.googleapis.com) and displays the translation inside the bubble.").into_owned(),
         |ui, app| {
             gb_switch(
                 ui,
@@ -1799,6 +1799,7 @@ pub fn dialog_width(dialog: &Dialog, viewport_width: f32) -> Option<f32> {
         Dialog::GbSelectiveCleanup => Some(520.0_f32.min(max_fit)),
         Dialog::GbBackupRestore | Dialog::GbHistoryTransfer => Some(500.0_f32.min(max_fit)),
         Dialog::GbDownloads => Some(540.0_f32.min(max_fit)),
+        Dialog::GbConfirmFfmpegDownload => Some(480.0_f32.min(max_fit)),
         _ => None,
     }
 }
@@ -1848,6 +1849,84 @@ pub fn show_dialog(app: &mut App, ui: &mut egui::Ui, dialog: &Dialog) -> bool {
                     app.dialog = None;
                 }
             });
+            true
+        }
+        Dialog::GbConfirmFfmpegDownload => {
+            theme::text(
+                ui,
+                gettext(locale, "FFmpeg not found on this PC"),
+                theme::semibold(16.0),
+                palette.text,
+            );
+            theme::text(
+                ui,
+                gettext(
+                    locale,
+                    "This feature requires FFmpeg (with libwebp and libopus), and no compatible copy was found in PATH, ZAPFAST_FFMPEG, or beside the app.",
+                ),
+                theme::regular(13.0),
+                palette.secondary,
+            );
+            ui.add_space(6.0);
+            if let Some(build) = crate::ffmpeg::pinned_build() {
+                egui::Frame::new()
+                    .fill(palette.surface)
+                    .corner_radius(egui::CornerRadius::same(theme::RADIUS))
+                    .inner_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        theme::text(
+                            ui,
+                            format!("Source: {}", build.source_label),
+                            theme::medium(12.0),
+                            palette.text,
+                        );
+                        ui.add_space(2.0);
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(format!("SHA-256: {}", build.sha256))
+                                    .font(theme::regular(11.0))
+                                    .color(palette.secondary),
+                            )
+                            .wrap(),
+                        );
+                    });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let busy = crate::ffmpeg::download_in_progress();
+                    if !busy
+                        && theme::pill_button(
+                            ui,
+                            &palette,
+                            &gettext(locale, "Download & Verify"),
+                            true,
+                        )
+                        .clicked()
+                    {
+                        app.actions.push(Action::GbConfirmFfmpegDownload);
+                    }
+                    if theme::soft_button(ui, &palette, None, &gettext(locale, "Cancel"), false)
+                        .clicked()
+                    {
+                        app.actions.push(Action::CloseDialog);
+                    }
+                });
+            } else {
+                theme::text(
+                    ui,
+                    gettext(
+                        locale,
+                        "No pinned FFmpeg build exists for this platform. Please install ffmpeg manually and ensure it is on PATH.",
+                    ),
+                    theme::regular(13.0),
+                    palette.danger,
+                );
+                ui.add_space(6.0);
+                if theme::soft_button(ui, &palette, None, &gettext(locale, "Close"), false)
+                    .clicked()
+                {
+                    app.actions.push(Action::CloseDialog);
+                }
+            }
             true
         }
         Dialog::GbConfirmVoice => {

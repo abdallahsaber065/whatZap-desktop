@@ -23,9 +23,14 @@ pub(crate) fn decode_bounded_image_bytes(
     bytes: &[u8],
     max_side: u32,
 ) -> Result<egui::ColorImage, String> {
-    let reader = image::ImageReader::new(Cursor::new(bytes))
+    let mut reader = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|error| error.to_string())?;
+    let mut limits = image::Limits::no_limits();
+    limits.max_image_width = Some(16_384);
+    limits.max_image_height = Some(16_384);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    reader.limits(limits);
     let decoded = reader.decode().map_err(|error| error.to_string())?;
     let bound = max_side.max(1);
     let bounded = if decoded.width() > bound || decoded.height() > bound {

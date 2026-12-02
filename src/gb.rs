@@ -870,13 +870,16 @@ pub struct GbSettings {
     pub view_once_pairing_profile: Option<ViewOncePairingProfile>,
 
     // --- Mensagens e produtividade (11-20) ---
-    /// 11. Scheduled messages queued for automatic dispatch.
+    /// 11. Scheduled messages queued for automatic dispatch (persisted encrypted).
+    #[serde(default, skip_serializing)]
     pub scheduled_messages: Vec<ScheduledMessage>,
     /// 12. Master switch for keyword/schedule auto-replies.
     pub auto_reply_enabled: bool,
-    /// 12b. Configured auto-reply rules.
+    /// 12b. Configured auto-reply rules (persisted encrypted).
+    #[serde(default, skip_serializing)]
     pub auto_reply_rules: Vec<AutoReplyRule>,
-    /// 15. Quick reply `/shortcut` templates.
+    /// 15. Quick reply `/shortcut` templates (persisted encrypted).
+    #[serde(default, skip_serializing)]
     pub quick_replies: Vec<QuickReply>,
     /// 16. Show "Translate" action in message menu and display inline translations.
     pub translator_enabled: bool,
@@ -890,7 +893,8 @@ pub struct GbSettings {
     pub hide_call_buttons: bool,
     /// 18b. Ask confirmation before starting any voice or video call.
     pub confirm_before_call: bool,
-    /// 20. Pending message reminders.
+    /// 20. Pending message reminders (persisted encrypted).
+    #[serde(default, skip_serializing)]
     pub reminders: Vec<MessageReminder>,
 
     // --- Mídia e áudio (21-25) ---
@@ -970,6 +974,18 @@ pub struct GbSettings {
     pub emoji_custom_dir: Option<PathBuf>,
     /// DND. Internal Do Not Disturb mode (pauses WhatsApp connection and silences alerts).
     pub dnd_mode: bool,
+    /// Encrypted JSON blob holding scheduled messages, reminders, auto-reply rules, and quick replies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encrypted_content: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct GbSensitiveContent {
+    scheduled_messages: Vec<ScheduledMessage>,
+    auto_reply_rules: Vec<AutoReplyRule>,
+    quick_replies: Vec<QuickReply>,
+    reminders: Vec<MessageReminder>,
 }
 
 impl Default for GbSettings {
@@ -1043,11 +1059,45 @@ impl Default for GbSettings {
             emoji_style: crate::emoji::EmojiStyle::default(),
             emoji_custom_dir: None,
             dnd_mode: false,
+            encrypted_content: None,
         }
     }
 }
 
 impl GbSettings {
+    /// Encrypts scheduled messages, reminders, auto-reply rules, and quick replies
+    /// with the OS keyring key for safe persistence in `settings.json`.
+    pub fn seal_sensitive_content(&self) -> std::io::Result<String> {
+        let payload = GbSensitiveContent {
+            scheduled_messages: self.scheduled_messages.clone(),
+            auto_reply_rules: self.auto_reply_rules.clone(),
+            quick_replies: self.quick_replies.clone(),
+            reminders: self.reminders.clone(),
+        };
+        let json = serde_json::to_string(&payload).map_err(std::io::Error::other)?;
+        crate::archive::encrypt_sensitive_text(&json).map_err(std::io::Error::other)
+    }
+
+    /// Decrypts `encrypted_content` into the in-memory fields, preserving any legacy
+    /// plaintext values when `encrypted_content` is absent.
+    pub fn unseal_sensitive_content(&mut self) {
+        let Some(blob) = self.encrypted_content.take() else {
+            return;
+        };
+        match crate::archive::decrypt_sensitive_text(&blob)
+            .and_then(|json| Ok(serde_json::from_str::<GbSensitiveContent>(&json)?))
+        {
+            Ok(content) => {
+                self.scheduled_messages = content.scheduled_messages;
+                self.auto_reply_rules = content.auto_reply_rules;
+                self.quick_replies = content.quick_replies;
+                self.reminders = content.reminders;
+            }
+            Err(error) => {
+                log::warn!("Could not decrypt GB content from settings: {error:#}");
+            }
+        }
+    }
     /// Resolves the active View-Once pairing profile, migrating legacy
     /// `view_once_android_business: true` configs when `view_once_pairing_profile` is absent.
     pub fn effective_view_once_pairing_profile(&self) -> ViewOncePairingProfile {
@@ -1470,22 +1520,40 @@ impl GbRuntimeState {
         changed
     }
 
-    /// Loads saved status updates from `path` (best-effort, startup only).
+    /// Loads saved status updates from `path` (decrypting `"ZFENC1:"` blobs or migrating legacy plaintext JSON).
     pub fn load_statuses(&mut self, path: &Path) {
-        if let Ok(raw) = std::fs::read_to_string(path)
-            && let Ok(list) = serde_json::from_str::<Vec<StatusEntry>>(&raw)
-        {
-            self.statuses = list;
+        if let Ok(raw) = std::fs::read_to_string(path) {
+            let decoded = if crate::archive::is_encrypted_blob(&raw) {
+                match crate::archive::decrypt_sensitive_text(&raw) {
+                    Ok(plain) => plain,
+                    Err(error) => {
+                        log::warn!("Could not decrypt statuses.json: {error:#}");
+                        return;
+                    }
+                }
+            } else {
+                raw
+            };
+            if let Ok(list) = serde_json::from_str::<Vec<StatusEntry>>(&decoded) {
+                self.statuses = list;
+            }
         }
     }
 
-    /// Serializes captured status updates (capped to the 200 newest entries)
+    /// Serializes and encrypts captured status updates (capped to the 200 newest entries)
     /// so `App` can write them off the UI thread via `fastframe_file::Writer`.
     pub fn statuses_json(&mut self) -> Option<String> {
         if self.statuses.len() > 200 {
             self.statuses.truncate(200);
         }
-        serde_json::to_string_pretty(&self.statuses).ok()
+        let json = serde_json::to_string_pretty(&self.statuses).ok()?;
+        match crate::archive::encrypt_sensitive_text(&json) {
+            Ok(encrypted) => Some(encrypted),
+            Err(error) => {
+                log::warn!("Could not encrypt statuses.json: {error:#}");
+                None
+            }
+        }
     }
 
     /// Inserts a newly captured status update or updates an existing entry's
@@ -2274,10 +2342,10 @@ mod tests {
         assert_eq!(legacy.max_inline_video_mb, 64);
         assert_eq!(legacy.max_batch_attachments, crate::model::MAX_BATCH_ATTACHMENTS);
         assert!(legacy.chat_media_visibility.is_empty());
-        assert!(legacy.download_rules.auto_photos);
-        assert!(legacy.download_rules.auto_audio);
-        assert!(legacy.download_rules.auto_videos);
-        assert!(legacy.download_rules.auto_documents);
+        assert!(!legacy.download_rules.auto_photos);
+        assert!(!legacy.download_rules.auto_audio);
+        assert!(!legacy.download_rules.auto_videos);
+        assert!(!legacy.download_rules.auto_documents);
         assert!(legacy.download_rules.auto_stickers);
         assert_eq!(legacy.download_rules.max_auto_mb, 64);
         assert_eq!(legacy.download_rules.max_concurrent, 3);

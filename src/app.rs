@@ -10195,6 +10195,11 @@ impl App {
             Action::GbBrowserBack => self.gb.browser.go_back(ctx.clone()),
             Action::GbBrowserForward => self.gb.browser.go_forward(ctx.clone()),
             Action::GbBrowserReload => self.gb.browser.reload(ctx.clone()),
+            Action::GbConfirmFfmpegDownload => {
+                self.dialog = None;
+                crate::ffmpeg::start_background_provision(ctx.clone());
+                self.toast("Downloading and SHA-256 verifying FFmpeg…");
+            }
             Action::GbSetEmojiStyle(style) => {
                 self.settings.gb.emoji_style = style;
                 self.mark_settings_dirty();
@@ -15031,6 +15036,17 @@ impl App {
     /// Polls translations, background exports/dialogs, per-chat wallpaper decoding,
     /// integrated browser events, staged file thumbnails, scheduled sends, and reminders.
     fn tick_gb(&mut self, ctx: &egui::Context) {
+        if self.dialog.is_none() && crate::ffmpeg::take_consent_prompt() {
+            self.dialog = Some(Dialog::GbConfirmFfmpegDownload);
+            ctx.request_repaint();
+        }
+        if let Some(res) = crate::ffmpeg::take_download_status() {
+            match res {
+                Ok(_) => self.toast("FFmpeg downloaded and SHA-256 verified. You can retry the action now."),
+                Err(err) => self.toast_error(err),
+            }
+            ctx.request_repaint();
+        }
         if self.gb.browser.poll(ctx) {
             ctx.request_repaint();
         }

@@ -7,11 +7,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read as _;
+use std::net::ToSocketAddrs as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
-
-use ureq::ResponseExt as _;
 
 /// Network timeout for page and inline image fetches.
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
@@ -432,6 +431,74 @@ impl BrowserState {
     }
 }
 
+struct BrowserDnsResolver;
+
+impl reqwest::dns::Resolve for BrowserDnsResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let addrs: Vec<std::net::SocketAddr> = (host.as_str(), 0)
+                .to_socket_addrs()
+                .map_err(|err| Box::new(err) as Box<dyn std::error::Error + Send + Sync>)?
+                .collect();
+            if addrs.is_empty() || addrs.iter().any(|addr| crate::safety::is_local_ip(addr.ip())) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "Blocked connection to local or private network address.",
+                )
+                .into());
+            }
+            let iter: Box<dyn Iterator<Item = std::net::SocketAddr> + Send> =
+                Box::new(addrs.into_iter());
+            Ok(iter)
+        })
+    }
+}
+
+fn proxy_url_for_browser(url: &str) -> String {
+    if let Some(rest) = url.strip_prefix("socks5://") {
+        format!("socks5h://{rest}")
+    } else if let Some(rest) = url.strip_prefix("socks4://") {
+        format!("socks4a://{rest}")
+    } else {
+        url.to_owned()
+    }
+}
+
+fn build_browser_client(url: &reqwest::Url) -> Result<reqwest::blocking::Client, String> {
+    crate::proxy::https_ready();
+    let mut builder = reqwest::blocking::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(FETCH_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() > 5 || !crate::safety::literal_host_allowed(attempt.url()) {
+                attempt.stop()
+            } else {
+                attempt.follow()
+            }
+        }))
+        .no_proxy();
+    let proxied = if let Some(proxy) = crate::proxy::from_settings() {
+        let p = reqwest::Proxy::all(proxy_url_for_browser(proxy.url()))
+            .map_err(|err| format!("Invalid proxy configuration: {err}"))?;
+        builder = builder.proxy(p);
+        true
+    } else if let Some(proxy) = url.host_str().and_then(crate::proxy::from_env) {
+        let p = reqwest::Proxy::all(proxy_url_for_browser(proxy.url()))
+            .map_err(|err| format!("Invalid proxy configuration: {err}"))?;
+        builder = builder.proxy(p);
+        true
+    } else {
+        false
+    };
+    if !proxied {
+        builder = builder.dns_resolver(Arc::new(BrowserDnsResolver));
+    }
+    builder
+        .build()
+        .map_err(|err| format!("Could not initialize browser client: {err}"))
+}
+
 fn fetch_worker(
     url: String,
     request_id: u64,
@@ -439,18 +506,45 @@ fn fetch_worker(
     tx: mpsc::Sender<BrowserEvent>,
     ctx: egui::Context,
 ) {
-    let agent = crate::proxy::agent();
-    let response = agent
-        .get(&url)
-        .header("User-Agent", USER_AGENT)
+    let Some(checked) = validate_http_url(&url) else {
+        let _ = tx.send(BrowserEvent::PageFailed {
+            request_id,
+            url,
+            error: "Only public http:// and https:// URLs are supported.".to_owned(),
+        });
+        ctx.request_repaint();
+        return;
+    };
+    let Ok(parsed) = reqwest::Url::parse(&checked) else {
+        let _ = tx.send(BrowserEvent::PageFailed {
+            request_id,
+            url,
+            error: "Invalid URL.".to_owned(),
+        });
+        ctx.request_repaint();
+        return;
+    };
+    let client = match build_browser_client(&parsed) {
+        Ok(client) => client,
+        Err(error) => {
+            let _ = tx.send(BrowserEvent::PageFailed {
+                request_id,
+                url,
+                error,
+            });
+            ctx.request_repaint();
+            return;
+        }
+    };
+
+    let response = client
+        .get(parsed)
         .header(
-            "Accept",
+            reqwest::header::ACCEPT,
             "text/html,application/xhtml+xml,text/plain,application/json,image/*;q=0.9,*/*;q=0.5",
         )
-        .config()
-        .timeout_global(Some(FETCH_TIMEOUT))
-        .build()
-        .call();
+        .send()
+        .and_then(|resp| resp.error_for_status());
 
     let mut response = match response {
         Ok(resp) => resp,
@@ -465,34 +559,29 @@ fn fetch_worker(
         }
     };
 
-    let final_url_raw = response.get_uri().to_string();
+    let final_url_raw = response.url().as_str().to_owned();
     let Some(final_url) = validate_http_url(&final_url_raw) else {
         let _ = tx.send(BrowserEvent::PageFailed {
             request_id,
             url,
-            error: "Blocked redirect to an unsupported URL scheme.".to_owned(),
+            error: "Blocked redirect to a local or unsupported URL.".to_owned(),
         });
         ctx.request_repaint();
         return;
     };
 
     let content_type = response
-        .body()
-        .mime_type()
-        .map(str::to_owned)
-        .or_else(|| {
-            response
-                .headers()
-                .get("content-type")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|s| s.split(';').next())
-                .map(|s| s.trim().to_owned())
-        })
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(';').next())
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "text/html".to_owned())
         .to_ascii_lowercase();
 
     if content_type.starts_with("image/") {
-        let bytes = match read_bounded(response.body_mut().as_reader(), MAX_IMAGE_BYTES, true) {
+        let bytes = match read_bounded(&mut response, MAX_IMAGE_BYTES, true) {
             Ok(bytes) => bytes,
             Err(err) => {
                 let _ = tx.send(BrowserEvent::PageFailed {
@@ -539,7 +628,7 @@ fn fetch_worker(
         return;
     }
 
-    let bytes = match read_bounded(response.body_mut().as_reader(), MAX_PAGE_BYTES, false) {
+    let bytes = match read_bounded(&mut response, MAX_PAGE_BYTES, false) {
         Ok(bytes) => bytes,
         Err(err) => {
             let _ = tx.send(BrowserEvent::PageFailed {
@@ -583,7 +672,7 @@ fn fetch_worker(
             });
             continue;
         };
-        let result = fetch_single_image(&agent, &safe_url);
+        let result = fetch_single_image(&client, &safe_url);
         if active.load(Ordering::Acquire) != request_id {
             return;
         }
@@ -607,22 +696,22 @@ fn fetch_worker(
     }
 }
 
-fn fetch_single_image(agent: &ureq::Agent, url: &str) -> Result<egui::ColorImage, String> {
-    let mut response = agent
+fn fetch_single_image(
+    client: &reqwest::blocking::Client,
+    url: &str,
+) -> Result<egui::ColorImage, String> {
+    let mut response = client
         .get(url)
-        .header("User-Agent", USER_AGENT)
-        .header("Accept", "image/*,*/*;q=0.5")
-        .config()
-        .timeout_global(Some(FETCH_TIMEOUT))
-        .build()
-        .call()
+        .header(reqwest::header::ACCEPT, "image/*,*/*;q=0.5")
+        .send()
+        .and_then(|resp| resp.error_for_status())
         .map_err(|err| describe_fetch_error(&err))?;
 
-    let final_url = response.get_uri().to_string();
+    let final_url = response.url().as_str().to_owned();
     if validate_http_url(&final_url).is_none() {
-        return Err("Blocked image redirect to unsupported scheme.".to_owned());
+        return Err("Blocked image redirect to local or unsupported address.".to_owned());
     }
-    let bytes = read_bounded(response.body_mut().as_reader(), MAX_IMAGE_BYTES, true)?;
+    let bytes = read_bounded(&mut response, MAX_IMAGE_BYTES, true)?;
     decode_image(&bytes)
 }
 
@@ -651,21 +740,25 @@ fn read_bounded(
     Ok(buf)
 }
 
-fn describe_fetch_error(err: &ureq::Error) -> String {
-    match err {
-        ureq::Error::StatusCode(code) => format!("HTTP error {code}"),
-        ureq::Error::Timeout(_) => "The request timed out.".to_owned(),
-        other => format!("Network error: {other}"),
+fn describe_fetch_error(err: &reqwest::Error) -> String {
+    if let Some(status) = err.status() {
+        format!("HTTP error {}", status.as_u16())
+    } else if err.is_timeout() {
+        "The request timed out.".to_owned()
+    } else {
+        format!("Network error: {err}")
     }
 }
 
-/// Validates that `raw` is a safe `http://` or `https://` URL via [`crate::safety::external_url`].
-/// Rejects `javascript:`, `file:`, `data:`, `mailto:`, control characters, and backslashes.
+/// Validates that `raw` is a safe, public `http://` or `https://` URL via
+/// [`crate::safety::external_url`] and [`crate::safety::literal_host_allowed`].
+/// Rejects `javascript:`, `file:`, `data:`, `mailto:`, `localhost`, local/private
+/// IPs, control characters, and backslashes.
 pub fn validate_http_url(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     let checked = crate::safety::external_url(trimmed)?;
     let parsed = reqwest::Url::parse(&checked).ok()?;
-    (matches!(parsed.scheme(), "http" | "https") && parsed.host_str().is_some()).then_some(checked)
+    crate::safety::literal_host_allowed(&parsed).then_some(checked)
 }
 
 /// Normalizes user-entered URL bar text into a validated `http://` or `https://` URL.
@@ -679,8 +772,10 @@ pub fn normalize_browser_url(raw: &str) -> Result<String, String> {
         return Err("Unsupported characters in URL.".to_owned());
     }
     if trimmed.contains("://") {
-        return validate_http_url(trimmed)
-            .ok_or_else(|| "Only http:// and https:// links are supported.".to_owned());
+        return validate_http_url(trimmed).ok_or_else(|| {
+            "Only public http:// and https:// links are supported (local/private addresses are blocked)."
+                .to_owned()
+        });
     }
     // Reject explicit schemes without `://` such as `javascript:`, `data:`, `mailto:`, `file:`.
     if let Some((prefix, _)) = trimmed.split_once(':') {
@@ -697,7 +792,7 @@ pub fn normalize_browser_url(raw: &str) -> Result<String, String> {
         }
     }
     let with_https = format!("https://{trimmed}");
-    validate_http_url(&with_https).ok_or_else(|| "Invalid web address.".to_owned())
+    validate_http_url(&with_https).ok_or_else(|| "Invalid or private web address.".to_owned())
 }
 
 /// Resolves a relative or absolute `href` against `base` and validates it as `http`/`https`.
@@ -715,7 +810,8 @@ pub fn resolve_url(base: &str, href: &str) -> Option<String> {
     validate_http_url(joined.as_str())
 }
 
-/// Decodes raster images (PNG, JPEG, WebP, GIF) or SVGs into an `egui::ColorImage`.
+/// Decodes raster images (PNG, JPEG, WebP, GIF) or SVGs into an `egui::ColorImage`
+/// with strict dimension and allocation limits.
 pub fn decode_image(bytes: &[u8]) -> Result<egui::ColorImage, String> {
     if bytes.is_empty() {
         return Err("Empty image payload.".to_owned());
@@ -723,8 +819,17 @@ pub fn decode_image(bytes: &[u8]) -> Result<egui::ColorImage, String> {
     if looks_like_svg(bytes) {
         return decode_svg_image(bytes);
     }
-    let dyn_img =
-        image::load_from_memory(bytes).map_err(|err| format!("Unsupported image format: {err}"))?;
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|err| format!("Unsupported image format: {err}"))?;
+    let mut limits = image::Limits::no_limits();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    reader.limits(limits);
+    let dyn_img = reader
+        .decode()
+        .map_err(|err| format!("Unsupported or oversized image: {err}"))?;
     let (w, h) = (dyn_img.width(), dyn_img.height());
     if w == 0 || h == 0 {
         return Err("Image has zero dimensions.".to_owned());
@@ -1768,6 +1873,14 @@ mod tests {
             "ftp://example.com/file.txt",
             "https://example.com\nEvil",
             "https:\\\\example.com",
+            "http://localhost:8080/test",
+            "http://127.0.0.1:8080/admin",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://192.168.1.1/",
+            "http://10.0.0.1/",
+            "http://[::1]:3000/",
+            "http://printer.local/",
+            "http://service.internal/",
             "",
             "   ",
         ] {
@@ -1786,8 +1899,8 @@ mod tests {
             "https://example.com/docs"
         );
         assert_eq!(
-            normalize_browser_url("http://localhost:8080/test").unwrap(),
-            "http://localhost:8080/test"
+            normalize_browser_url("http://example.com:8080/test").unwrap(),
+            "http://example.com:8080/test"
         );
         assert_eq!(
             normalize_browser_url("  https://rust-lang.org/learn  ").unwrap(),
