@@ -60,6 +60,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
+      windows_targets: ${{ steps.meta.outputs.windows_targets }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -76,18 +77,29 @@ jobs:
               echo "Release tags must point to a commit already on origin/main." >&2
               exit 1
             fi
+            windows_targets='["x86_64-pc-windows-msvc"]'
           else
             tag="${{ inputs.tag }}"
             if [ -z "$tag" ]; then
               tag="v$version"
             fi
+            list=""
+            if [ "${{ inputs.build_windows_x64 }}" = "true" ]; then
+              list='"x86_64-pc-windows-msvc"'
+            fi
+            if [ "${{ inputs.build_windows_arm64 }}" = "true" ]; then
+              if [ -n "$list" ]; then list="$list,"; fi
+              list="${list}\"aarch64-pc-windows-msvc\""
+            fi
+            windows_targets="[$list]"
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "windows_targets=$windows_targets" >> "$GITHUB_OUTPUT"
 
   build-windows:
     name: build (${{ matrix.target }})
     needs: [release-source, audit]
-    if: ${{ github.event_name == 'push' && matrix.default_enabled || github.event_name == 'workflow_dispatch' && ((matrix.target == 'x86_64-pc-windows-msvc' && inputs.build_windows_x64) || (matrix.target == 'aarch64-pc-windows-msvc' && inputs.build_windows_arm64)) }}
+    if: ${{ needs.release-source.outputs.windows_targets != '[]' }}
     permissions:
       contents: read
       id-token: write
@@ -100,11 +112,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: x86_64-pc-windows-msvc
-            default_enabled: true
-          - target: aarch64-pc-windows-msvc
-            default_enabled: false
+        target: ${{ fromJSON(needs.release-source.outputs.windows_targets) }}
     steps:
       - uses: actions/checkout@v7
       - name: Check release version
