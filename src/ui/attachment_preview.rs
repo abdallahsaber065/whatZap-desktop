@@ -89,7 +89,7 @@ fn image(ui: &egui::Ui, staged: &mut Staged) -> Option<egui::Image<'static>> {
         }
         Pending::File(path) if Pending::is_picture_file(path) => {
             if let Some(preview) = &staged.preview {
-                let key = egui::Id::new(("pending-file-preview", staged.id));
+                let key = egui::Id::unique(("pending-file-preview", staged.id));
                 let handle = ui
                     .ctx()
                     .data(|data| data.get_temp::<egui::TextureHandle>(key))

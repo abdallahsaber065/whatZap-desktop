@@ -202,13 +202,13 @@ pub fn detect_distro_plan() -> Option<DistroPlan> {
 
     if command_owns_file("dpkg-query", &["-S"], &exe) {
         return Some(DistroPlan {
-            label: format!("{distro_tag} · Pacote .deb ({deb_arch})"),
+            label: format!("{distro_tag} · .deb package ({deb_arch})"),
             strategy: DistroStrategy::LinuxDeb { arch: deb_arch },
         });
     }
     if command_owns_file("rpm", &["-qf"], &exe) {
         return Some(DistroPlan {
-            label: format!("{distro_tag} · Pacote .rpm ({arch})"),
+            label: format!("{distro_tag} · .rpm package ({arch})"),
             strategy: DistroStrategy::LinuxRpm { arch },
         });
     }

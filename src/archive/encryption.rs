@@ -40,7 +40,7 @@ fn content_key() -> Result<Zeroizing<[u8; 32]>> {
             let _ = getrandom::fill(&mut buf);
             buf
         });
-        return Ok(Zeroizing::new(*key));
+        Ok(Zeroizing::new(*key))
     }
     #[cfg(not(test))]
     {

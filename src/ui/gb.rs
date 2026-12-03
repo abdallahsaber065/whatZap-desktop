@@ -2695,7 +2695,7 @@ pub fn statuses_stage(app: &mut App, ui: &mut egui::Ui) {
     ui.painter()
         .rect_filled(stage_rect, 0.0, Color32::from_rgb(11, 14, 17));
 
-    let reply_id = egui::Id::new("gb-status-reply-input");
+    let reply_id = egui::Id::unique("gb-status-reply-input");
     let reply_focused = ctx.memory(|m| m.has_focus(reply_id));
     let mut step_prev = false;
     let mut step_next = false;
@@ -2767,7 +2767,7 @@ pub fn statuses_stage(app: &mut App, ui: &mut egui::Ui) {
     let seg_gap = 5.0;
     let seg_w =
         (content_w - seg_gap * (seg_count.saturating_sub(1) as f32)) / seg_count as f32;
-    for seg in 0..seg_count {
+    for (seg, seg_entry) in contact_list.iter().enumerate() {
         let x = content_x + seg as f32 * (seg_w + seg_gap);
         let seg_rect = Rect::from_min_size(pos2(x, bar_y), vec2(seg_w, 3.5));
         ui.painter()
@@ -2785,11 +2785,11 @@ pub fn statuses_stage(app: &mut App, ui: &mut egui::Ui) {
         }
         let hit = ui.interact(
             seg_rect.expand2(vec2(0.0, 6.0)),
-            ui.id().with(("status-pane-seg", &entry.sender, seg)),
+            ui.scope_id().with(("status-pane-seg", &entry.sender, seg)),
             Sense::click(),
         );
         if hit.clicked() {
-            select_status_entry(app, contact_list[seg].id.clone());
+            select_status_entry(app, seg_entry.id.clone());
         }
     }
 
@@ -2985,7 +2985,11 @@ pub fn statuses_stage(app: &mut App, ui: &mut egui::Ui) {
                         Color32::WHITE,
                     );
                     if ui
-                        .interact(fit, ui.id().with(("status-pane-vid", &entry.id)), Sense::click())
+                        .interact(
+                            fit,
+                            ui.scope_id().with(("status-pane-vid", &entry.id)),
+                            Sense::click(),
+                        )
                         .clicked()
                     {
                         app.video.toggle(&video_key, path);
@@ -3011,7 +3015,7 @@ pub fn statuses_stage(app: &mut App, ui: &mut egui::Ui) {
                     if ui
                         .interact(
                             mute_rect,
-                            ui.id().with(("status-pane-mute", &entry.id)),
+                            ui.scope_id().with(("status-pane-mute", &entry.id)),
                             Sense::click(),
                         )
                         .clicked()
@@ -3098,7 +3102,11 @@ pub fn statuses_stage(app: &mut App, ui: &mut egui::Ui) {
             .circle_filled(left_btn.center(), 21.0, Color32::from_white_alpha(32));
         theme::paint_icon(ui, Icon::ChevronLeft, left_btn, 22.0, Color32::WHITE);
         if ui
-            .interact(left_btn, ui.id().with("gb-status-pane-prev"), Sense::click())
+            .interact(
+                left_btn,
+                ui.scope_id().with("gb-status-pane-prev"),
+                Sense::click(),
+            )
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
         {
@@ -3114,7 +3122,11 @@ pub fn statuses_stage(app: &mut App, ui: &mut egui::Ui) {
             .circle_filled(right_btn.center(), 21.0, Color32::from_white_alpha(32));
         theme::paint_icon(ui, Icon::ChevronRight, right_btn, 22.0, Color32::WHITE);
         if ui
-            .interact(right_btn, ui.id().with("gb-status-pane-next"), Sense::click())
+            .interact(
+                right_btn,
+                ui.scope_id().with("gb-status-pane-next"),
+                Sense::click(),
+            )
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
         {
@@ -3319,7 +3331,7 @@ pub fn show_statuses_fullscreen(app: &mut App, ctx: &egui::Context) {
     let mut step_next = false;
     let mut toggle_pause = false;
 
-    let reply_id = egui::Id::new("gb-status-reply-input");
+    let reply_id = egui::Id::unique("gb-status-reply-input");
     let reply_focused = ctx.memory(|m| m.has_focus(reply_id));
 
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -3337,7 +3349,7 @@ pub fn show_statuses_fullscreen(app: &mut App, ctx: &egui::Context) {
         }
     }
 
-    egui::Area::new(egui::Id::new("gb-statuses-fullscreen"))
+    egui::Area::new(egui::Id::unique("gb-statuses-fullscreen"))
         .order(egui::Order::Foreground)
         .fixed_pos(viewport.min)
         .show(ctx, |ui| {
@@ -3730,7 +3742,7 @@ pub fn show_statuses_fullscreen(app: &mut App, ctx: &egui::Context) {
                     let seg_gap = 5.0;
                     let seg_w =
                         (content_w - seg_gap * (seg_count.saturating_sub(1) as f32)) / seg_count as f32;
-                    for seg in 0..seg_count {
+                    for (seg, seg_entry) in contact_list.iter().enumerate() {
                         let x = content_x + seg as f32 * (seg_w + seg_gap);
                         let seg_rect = Rect::from_min_size(pos2(x, bar_y), vec2(seg_w, 3.5));
                         ui.painter().rect_filled(
@@ -3752,11 +3764,11 @@ pub fn show_statuses_fullscreen(app: &mut App, ctx: &egui::Context) {
                         }
                         let hit = ui.interact(
                             seg_rect.expand2(vec2(0.0, 6.0)),
-                            ui.id().with(("status-seg", &entry.sender, seg)),
+                            ui.scope_id().with(("status-seg", &entry.sender, seg)),
                             Sense::click(),
                         );
                         if hit.clicked() {
-                            select_status(app, contact_list[seg].id.clone());
+                            select_status(app, seg_entry.id.clone());
                         }
                     }
 
@@ -4014,7 +4026,7 @@ pub fn show_statuses_fullscreen(app: &mut App, ctx: &egui::Context) {
                                     );
                                     let hit = ui.interact(
                                         fit,
-                                        ui.id().with(("status-video-hit", &entry.id)),
+                                        ui.scope_id().with(("status-video-hit", &entry.id)),
                                         Sense::click(),
                                     );
                                     if hit.clicked() {
@@ -4046,7 +4058,7 @@ pub fn show_statuses_fullscreen(app: &mut App, ctx: &egui::Context) {
                                     if ui
                                         .interact(
                                             mute_rect,
-                                            ui.id().with(("status-video-mute", &entry.id)),
+                                            ui.scope_id().with(("status-video-mute", &entry.id)),
                                             Sense::click(),
                                         )
                                         .clicked()
@@ -4187,7 +4199,7 @@ pub fn show_statuses_fullscreen(app: &mut App, ctx: &egui::Context) {
                         if ui
                             .interact(
                                 left_btn,
-                                ui.id().with("gb-status-prev"),
+                                ui.scope_id().with("gb-status-prev"),
                                 Sense::click(),
                             )
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -4210,7 +4222,7 @@ pub fn show_statuses_fullscreen(app: &mut App, ctx: &egui::Context) {
                         if ui
                             .interact(
                                 right_btn,
-                                ui.id().with("gb-status-next"),
+                                ui.scope_id().with("gb-status-next"),
                                 Sense::click(),
                             )
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -4691,7 +4703,7 @@ fn show_chat_privacy_dialog(app: &mut App, ui: &mut egui::Ui, chat: &str) {
         .map(|c| app.chat_title(c))
         .unwrap_or_else(|| app.display_name(chat));
 
-    let draft_id = egui::Id::new("gb-chat-privacy-draft");
+    let draft_id = egui::Id::unique("gb-chat-privacy-draft");
     let stored: Option<(String, ChatPrivacyOverride, ChatMediaVisibility)> =
         ui.data_mut(|d| d.get_temp(draft_id));
     let (mut draft, mut media_vis) = match stored {

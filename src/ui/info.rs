@@ -1176,7 +1176,7 @@ fn members(app: &mut App, ui: &mut egui::Ui, shown: &Shown, window: f32, _photo:
     let Some((_, members)) = app.info_members.take() else {
         return;
     };
-    let tools_id = egui::Id::new(("gb-group-tools-open", id));
+    let tools_id = egui::Id::unique(("gb-group-tools-open", id));
     let mut tools_toggled = ui
         .ctx()
         .data(|data| data.get_temp::<bool>(tools_id).unwrap_or(false));
@@ -1341,12 +1341,11 @@ fn members(app: &mut App, ui: &mut egui::Ui, shown: &Shown, window: f32, _photo:
             if name.to_lowercase().contains(&needle) {
                 return true;
             }
-            if let Some(phone) = crate::model::phone_of(member) {
-                if phone.contains(&needle)
-                    || (!needle_digits.is_empty() && phone.contains(&needle_digits))
-                {
-                    return true;
-                }
+            if let Some(phone) = crate::model::phone_of(member)
+                && (phone.contains(&needle)
+                    || (!needle_digits.is_empty() && phone.contains(&needle_digits)))
+            {
+                return true;
             }
             false
         })
@@ -1590,7 +1589,7 @@ fn members(app: &mut App, ui: &mut egui::Ui, shown: &Shown, window: f32, _photo:
                     let cb = ui
                         .interact(
                             box_rect.expand(3.0),
-                            ui.id().with(("member-select", member)),
+                            ui.scope_id().with(("member-select", member)),
                             Sense::click(),
                         )
                         .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1664,7 +1663,11 @@ fn members(app: &mut App, ui: &mut egui::Ui, shown: &Shown, window: f32, _photo:
                     );
                     if let Some(pic) = picture
                         && ui
-                            .interact(avatar, ui.id().with(("member-avatar", member)), Sense::click())
+                            .interact(
+                                avatar,
+                                ui.scope_id().with(("member-avatar", member)),
+                                Sense::click(),
+                            )
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
                             .on_hover_text(crate::i18n::gettext(locale, "View photo"))
                             .clicked()
@@ -1762,10 +1765,10 @@ fn members(app: &mut App, ui: &mut egui::Ui, shown: &Shown, window: f32, _photo:
                 }
             }
         });
-    if let Some(toggled) = toggled_selection {
-        if !app.gb.group_member_selected.remove(&toggled) {
-            app.gb.group_member_selected.insert(toggled);
-        }
+    if let Some(toggled) = toggled_selection
+        && !app.gb.group_member_selected.remove(&toggled)
+    {
+        app.gb.group_member_selected.insert(toggled);
     }
     app.info_members = Some((id.to_owned(), members));
     if let Some((member, change)) = chosen {
@@ -2337,7 +2340,7 @@ fn media_cell(
     if hidden_masked {
         response.widget_info(|| {
             egui::WidgetInfo::labeled(
-                egui::WidgetType::Button,
+                egui::Role::Button,
                 true,
                 crate::i18n::gettext(app.locale, "Hidden media, click to reveal"),
             )
@@ -2894,7 +2897,7 @@ fn invite_link(app: &mut App, ui: &mut egui::Ui, id: &str, can_reset: bool) {
                     vec2(20.0, 18.0),
                 );
                 let qr_resp =
-                    ui.interact(qr_rect, egui::Id::new(("invite-qr-btn", id)), Sense::click());
+                    ui.interact(qr_rect, egui::Id::unique(("invite-qr-btn", id)), Sense::click());
                 let qr_tint = if app.gb.show_invite_qr {
                     palette.accent
                 } else if qr_resp.hovered() {
@@ -2993,7 +2996,7 @@ fn invite_link(app: &mut App, ui: &mut egui::Ui, id: &str, can_reset: bool) {
                 && let LinkState::Known(link) = &state
             {
                 ui.add_space(6.0);
-                let qr_key = egui::Id::new(("invite-link-qr", link.as_str()));
+                let qr_key = egui::Id::unique(("invite-link-qr", link.as_str()));
                 let qr = ui.ctx().data_mut(|data| {
                     data.get_temp::<std::sync::Arc<crate::qr::Qr>>(qr_key)
                         .or_else(|| {

@@ -215,10 +215,8 @@ fn handle_shortcuts(
                     }
                 } else if input.consume_key(Modifiers::NONE, Key::Home) {
                     pdf.jump_to_page(0);
-                } else if input.consume_key(Modifiers::NONE, Key::End) {
-                    if pdf.page_count() > 0 {
-                        pdf.jump_to_page(pdf.page_count() - 1);
-                    }
+                } else if input.consume_key(Modifiers::NONE, Key::End) && pdf.page_count() > 0 {
+                    pdf.jump_to_page(pdf.page_count() - 1);
                 }
             }
             // Ctrl+Wheel zoom.

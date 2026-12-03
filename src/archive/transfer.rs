@@ -1536,7 +1536,7 @@ mod tests {
             .unwrap()
             .unwrap();
         src_archive
-            .set_chat_labels(chat_a, &[label.id.clone()])
+            .set_chat_labels(chat_a, std::slice::from_ref(&label.id))
             .unwrap();
         drop(src_archive);
 

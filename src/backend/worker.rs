@@ -1827,12 +1827,13 @@ impl DownloadManager {
         if let Some(pos) = self.queue.iter().position(|existing| {
             (&existing.chat, &existing.id, existing.card) == (&key.0, &key.1, key.2)
         }) {
-            if item.manual && !self.queue[pos].manual {
-                if let Some(mut existing) = self.queue.remove(pos) {
-                    existing.manual = true;
-                    self.queue.push_front(existing);
-                    return true;
-                }
+            if item.manual
+                && !self.queue[pos].manual
+                && let Some(mut existing) = self.queue.remove(pos)
+            {
+                existing.manual = true;
+                self.queue.push_front(existing);
+                return true;
             }
             return false;
         }
@@ -7934,6 +7935,7 @@ impl Worker {
         }
     }
 
+    #[allow(clippy::type_complexity)]
     fn file_history(
         &mut self,
         parsed: ParsedHistory,
@@ -16949,9 +16951,11 @@ fn decode_audio_bytes_to_mono_48k(bytes: &[u8]) -> Result<Vec<f32>, String> {
     }
     let samples: Vec<f32> = output
         .stdout
-        .chunks_exact(4)
-        .map(|chunk| {
-            let v = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&chunk| {
+            let v = f32::from_le_bytes(chunk);
             if v.is_finite() { v } else { 0.0 }
         })
         .collect();
@@ -23124,8 +23128,10 @@ mod tests {
         ));
 
         // Flip preserve_view_once on via SetGbConfig.
-        let mut cfg = crate::gb::GbWorkerConfig::default();
-        cfg.preserve_view_once = true;
+        let cfg = crate::gb::GbWorkerConfig {
+            preserve_view_once: true,
+            ..Default::default()
+        };
         worker.handle_command(Command::SetGbConfig(cfg)).await;
 
         let upgraded = worker
@@ -33658,8 +33664,10 @@ mod ghost_mode_tests {
         let (mut worker, _events, _inbox, _wa) = receipt_tests::worker();
         assert!(!worker.call_intercept_rules.read().unwrap().suppress_all);
 
-        let mut cfg = crate::gb::GbWorkerConfig::default();
-        cfg.hide_second_tick = true;
+        let mut cfg = crate::gb::GbWorkerConfig {
+            hide_second_tick: true,
+            ..Default::default()
+        };
         worker
             .handle_command(Command::SetGbConfig(cfg.clone()))
             .await;
@@ -33695,21 +33703,27 @@ mod ghost_mode_tests {
     async fn mark_read_skips_read_sync_in_ghost_hide_second_tick_and_read_on_reply() {
         const CHAT: &str = "5511999990001@s.whatsapp.net";
         for (name, cfg) in [
-            ("ghost_mode", {
-                let mut c = crate::gb::GbWorkerConfig::default();
-                c.ghost_mode = true;
-                c
-            }),
-            ("hide_second_tick", {
-                let mut c = crate::gb::GbWorkerConfig::default();
-                c.hide_second_tick = true;
-                c
-            }),
-            ("read_receipts_on_reply", {
-                let mut c = crate::gb::GbWorkerConfig::default();
-                c.read_receipts_on_reply = true;
-                c
-            }),
+            (
+                "ghost_mode",
+                crate::gb::GbWorkerConfig {
+                    ghost_mode: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "hide_second_tick",
+                crate::gb::GbWorkerConfig {
+                    hide_second_tick: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "read_receipts_on_reply",
+                crate::gb::GbWorkerConfig {
+                    read_receipts_on_reply: true,
+                    ..Default::default()
+                },
+            ),
         ] {
             let (mut worker, _events, _inbox, _wa) = receipt_tests::worker();
             worker.gb = cfg.clone();
@@ -33772,8 +33786,10 @@ mod ghost_mode_tests {
         // while `set_available()` is still in flight.
         worker.online_wanted = false;
         worker.online_changed = Instant::now();
-        let mut cfg = crate::gb::GbWorkerConfig::default();
-        cfg.ghost_mode = true;
+        let cfg = crate::gb::GbWorkerConfig {
+            ghost_mode: true,
+            ..Default::default()
+        };
         worker.handle_command(Command::SetGbConfig(cfg)).await;
         assert!(
             worker.presence_refresh_pending,

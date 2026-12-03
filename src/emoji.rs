@@ -423,7 +423,7 @@ fn cache_file_path(cache_root: &Path, style: EmojiStyle, cluster: &str) -> Optio
 /// preserving full alpha transparency and edge antialiasing.
 pub fn to_monochrome(picture: &Picture) -> Picture {
     let mut rgba = Vec::with_capacity(picture.rgba.len());
-    for pixel in picture.rgba.chunks_exact(4) {
+    for pixel in picture.rgba.as_chunks::<4>().0 {
         let a = pixel[3];
         if a == 0 {
             rgba.extend_from_slice(&[0, 0, 0, 0]);
@@ -467,7 +467,7 @@ fn decode_png_picture(bytes: &[u8], target_height: u32) -> Option<Picture> {
     let rgba8 = img.to_rgba8();
     let (out_w, out_h) = (rgba8.width() as usize, rgba8.height() as usize);
     let mut premul = Vec::with_capacity(out_w * out_h * 4);
-    for px in rgba8.as_raw().chunks_exact(4) {
+    for px in rgba8.as_raw().as_chunks::<4>().0 {
         let a = u32::from(px[3]);
         let r = ((u32::from(px[0]) * a + 127) / 255) as u8;
         let g = ((u32::from(px[1]) * a + 127) / 255) as u8;
@@ -698,7 +698,7 @@ impl Textures {
 impl Cache {
     fn of(ctx: &egui::Context) -> Self {
         ctx.data_mut(|data| {
-            data.get_temp_mut_or_default::<Cache>(egui::Id::new("zapfast-emoji-textures"))
+            data.get_temp_mut_or_default::<Cache>(egui::Id::unique("zapfast-emoji-textures"))
                 .clone()
         })
     }
@@ -1555,7 +1555,13 @@ mod tests {
         assert_eq!(mono.size, colour.size);
         assert!(!mono.has_colour(), "monochrome pixels must be grayscale");
         assert!((mono.coverage() - colour.coverage()).abs() < 1e-6);
-        for (src, dst) in colour.rgba.chunks_exact(4).zip(mono.rgba.chunks_exact(4)) {
+        for (src, dst) in colour
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(mono.rgba.as_chunks::<4>().0.iter())
+        {
             assert_eq!(dst[3], src[3], "alpha must be preserved");
             assert_eq!(dst[0], dst[1]);
             assert_eq!(dst[1], dst[2]);

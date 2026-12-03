@@ -658,12 +658,12 @@ pub(super) fn hex_encode(bytes: &[u8]) -> String {
 }
 
 pub(super) fn hex_decode(text: &str) -> Result<Vec<u8>, String> {
-    if text.len() % 2 != 0 {
+    if !text.len().is_multiple_of(2) {
         return Err("Invalid hex string length".into());
     }
     let mut out = Vec::with_capacity(text.len() / 2);
     let bytes = text.as_bytes();
-    for pair in bytes.chunks_exact(2) {
+    for pair in bytes.as_chunks::<2>().0 {
         let s = std::str::from_utf8(pair).map_err(|_| "Invalid UTF-8 in hex string".to_owned())?;
         let val = u8::from_str_radix(s, 16).map_err(|_| "Invalid hex character".to_owned())?;
         out.push(val);

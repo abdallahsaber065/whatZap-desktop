@@ -30205,11 +30205,12 @@ mod tests {
             }
         ));
 
+        type FlushTrigger = Box<dyn FnOnce(&mut App, &egui::Context)>;
         let assert_flushes =
             |app: &mut App,
              commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>,
              label: &str,
-             trigger: Box<dyn FnOnce(&mut App, &egui::Context)>| {
+             trigger: FlushTrigger| {
                 app.gb.pending_read_receipts.insert(chat.into());
                 trigger(app, &ctx);
                 let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();

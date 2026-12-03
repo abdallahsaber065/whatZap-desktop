@@ -463,8 +463,8 @@ pub fn apply_effect(samples: &[f32], effect: VoiceEffect) -> Result<Vec<f32>, St
     read_result.map_err(|error| format!("Failed reading audio from FFmpeg: {error}"))?;
 
     let mut out = Vec::with_capacity(pcm_out.len() / 4);
-    for chunk in pcm_out.chunks_exact(4) {
-        let sample = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+    for &chunk in pcm_out.as_chunks::<4>().0 {
+        let sample = f32::from_le_bytes(chunk);
         out.push(if sample.is_finite() { sample } else { 0.0 });
     }
     if out.is_empty() {

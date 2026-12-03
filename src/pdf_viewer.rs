@@ -456,6 +456,7 @@ pub struct DocumentViewerState {
 
 impl DocumentViewerState {
     /// Opens a PDF, text/code file, or ZIP archive inside the built-in viewer.
+    #[allow(clippy::too_many_arguments)]
     pub fn open(
         path: PathBuf,
         file_name: String,
@@ -1352,7 +1353,7 @@ pub fn render_first_page_jpeg_from_bytes(bytes: Vec<u8>, max_width: u32) -> Opti
     )?;
     // Convert RGBA -> RGB for compact JPEG encoding.
     let mut rgb = Vec::with_capacity(w * h * 3);
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         rgb.extend_from_slice(&px[..3]);
     }
     let mut jpeg = Vec::new();
@@ -1612,14 +1613,18 @@ fn extract_page_text<'a>(
 fn decode_pdf_bytes(bytes: &[u8]) -> String {
     if bytes.starts_with(&[0xFE, 0xFF]) {
         let units: Vec<u16> = bytes[2..]
-            .chunks_exact(2)
-            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_be_bytes(c))
             .collect();
         String::from_utf16_lossy(&units)
     } else if bytes.starts_with(&[0xFF, 0xFE]) {
         let units: Vec<u16> = bytes[2..]
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_le_bytes(c))
             .collect();
         String::from_utf16_lossy(&units)
     } else if let Ok(utf8) = std::str::from_utf8(bytes) {

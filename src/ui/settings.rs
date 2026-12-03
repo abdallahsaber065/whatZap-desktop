@@ -833,15 +833,15 @@ fn sections(app: &App) -> Vec<Section> {
             };
             use crate::i18n::gettext;
 
-            let open_id = egui::Id::new("settings-chat-lock-open");
+            let open_id = egui::Id::unique("settings-chat-lock-open");
             let open: bool = ui.data_mut(|data| data.get_temp(open_id).unwrap_or(false));
             if !open {
                 return;
             }
-            let method_id = egui::Id::new("settings-chat-lock-method");
-            let code_id = egui::Id::new("settings-chat-lock-code");
-            let pattern_id = egui::Id::new("settings-chat-lock-pattern");
-            let err_id = egui::Id::new("settings-chat-lock-error");
+            let method_id = egui::Id::unique("settings-chat-lock-method");
+            let code_id = egui::Id::unique("settings-chat-lock-code");
+            let pattern_id = egui::Id::unique("settings-chat-lock-pattern");
+            let err_id = egui::Id::unique("settings-chat-lock-error");
 
             let mut method: LockMethod = ui.data_mut(|data| {
                 data.get_temp(method_id)
@@ -871,7 +871,7 @@ fn sections(app: &App) -> Vec<Section> {
             let mut submit = false;
             match method {
                 LockMethod::Password => {
-                    let edit_id = egui::Id::new("settings-chat-lock-password-input");
+                    let edit_id = egui::Id::unique("settings-chat-lock-password-input");
                     submit |= ui.memory(|m| m.has_focus(edit_id))
                         && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
                     let resp = ui.add(
@@ -892,7 +892,7 @@ fn sections(app: &App) -> Vec<Section> {
                         ui,
                         &palette,
                         locale,
-                        egui::Id::new("settings-chat-lock-pin-pad"),
+                        egui::Id::unique("settings-chat-lock-pin-pad"),
                         &mut code,
                         true,
                         err.is_some(),
@@ -904,7 +904,7 @@ fn sections(app: &App) -> Vec<Section> {
                         ui,
                         &palette,
                         locale,
-                        egui::Id::new("settings-chat-lock-pattern-grid"),
+                        egui::Id::unique("settings-chat-lock-pattern-grid"),
                         &mut nodes,
                         true,
                         err.is_some(),
@@ -1715,7 +1715,7 @@ fn app_lock_form(ui: &mut egui::Ui, app: &mut App) {
                 .into_iter()
                 .enumerate()
                 {
-                    let id = egui::Id::new(id_str);
+                    let id = egui::Id::unique(id_str);
                     submit |= ui.memory(|memory| memory.has_focus(id))
                         && ui.input_mut(|input| {
                             input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
@@ -1748,7 +1748,7 @@ fn app_lock_form(ui: &mut egui::Ui, app: &mut App) {
                             ui,
                             &palette,
                             locale,
-                            egui::Id::new("app-lock-new-pin"),
+                            egui::Id::unique("app-lock-new-pin"),
                             &mut form.new,
                             !busy,
                             form.error == Some(FormError::InvalidPin),
@@ -1765,7 +1765,7 @@ fn app_lock_form(ui: &mut egui::Ui, app: &mut App) {
                             ui,
                             &palette,
                             locale,
-                            egui::Id::new("app-lock-confirm-pin"),
+                            egui::Id::unique("app-lock-confirm-pin"),
                             &mut form.confirm,
                             !busy,
                             form.error == Some(FormError::Mismatch),
@@ -1790,7 +1790,7 @@ fn app_lock_form(ui: &mut egui::Ui, app: &mut App) {
                             ui,
                             &palette,
                             locale,
-                            egui::Id::new("app-lock-new-pattern"),
+                            egui::Id::unique("app-lock-new-pattern"),
                             &mut form.pattern_nodes,
                             !busy,
                             form.error == Some(FormError::PatternTooShort),
@@ -1807,7 +1807,7 @@ fn app_lock_form(ui: &mut egui::Ui, app: &mut App) {
                             ui,
                             &palette,
                             locale,
-                            egui::Id::new("app-lock-confirm-pattern"),
+                            egui::Id::unique("app-lock-confirm-pattern"),
                             &mut form.confirm_pattern_nodes,
                             !busy,
                             form.error == Some(FormError::Mismatch),

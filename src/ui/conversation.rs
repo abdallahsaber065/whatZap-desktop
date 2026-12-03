@@ -10167,7 +10167,7 @@ fn album_tile(
     if is_chat_media_hidden(view, message) {
         let label = crate::i18n::gettext(view.locale, "Hidden media, click to reveal");
         response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label.as_ref())
+            egui::WidgetInfo::labeled(egui::Role::Button, true, label.as_ref())
         });
         theme::reveal_focus(&response);
         if ui.is_rect_visible(rect) {
@@ -13058,7 +13058,7 @@ fn view_once_masked_card(
     let click = ui
         .interact(
             response.rect,
-            ui.id().with(("view-once-reveal", &message.id)),
+            ui.scope_id().with(("view-once-reveal", &message.id)),
             Sense::click(),
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -13171,7 +13171,7 @@ fn hidden_media_masked_card(
     let click = ui
         .interact(
             response.rect,
-            ui.id().with(("hidden-media-reveal", &message.id)),
+            ui.scope_id().with(("hidden-media-reveal", &message.id)),
             Sense::click(),
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand);

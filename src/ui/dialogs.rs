@@ -2199,7 +2199,7 @@ fn sticker_maker(app: &mut App, ui: &mut egui::Ui) {
             .show(ui, |ui| {
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut draft.pack_name)
-                        .id(egui::Id::new("sticker-maker-pack-name"))
+                        .id(egui::Id::unique("sticker-maker-pack-name"))
                         .hint_text(
                             egui::RichText::new(gettext(
                                 locale,

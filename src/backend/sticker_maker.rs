@@ -150,10 +150,10 @@ fn is_animated_image(bytes: &[u8], ext: &str) -> bool {
             return first.is_some() && second.is_some();
         }
     }
-    if ext == "webp" || (bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP") {
-        if let Ok(decoder) = image::codecs::webp::WebPDecoder::new(Cursor::new(bytes)) {
-            return decoder.has_animation();
-        }
+    if (ext == "webp" || (bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP"))
+        && let Ok(decoder) = image::codecs::webp::WebPDecoder::new(Cursor::new(bytes))
+    {
+        return decoder.has_animation();
     }
     false
 }
@@ -295,8 +295,12 @@ pub fn make_with_pack(
     Ok(attach_metadata(&webp, pack_name, emojis, None))
 }
 
+/// Encoded sticker payload: `(webp_bytes, is_animated, optional_ogg_opus_audio)`.
+pub type StickerMediaOutput = (Vec<u8>, bool, Option<Vec<u8>>);
+
 /// Creates a static, animated, or video sticker according to `kind`.
 /// Returns `(webp_bytes, is_animated, optional_ogg_opus_audio)`.
+#[allow(clippy::too_many_arguments)]
 pub fn make_media(
     source: &Path,
     kind: StickerSourceKind,
@@ -307,7 +311,7 @@ pub fn make_media(
     include_audio: bool,
     pack_name: &str,
     emojis: &[String],
-) -> Result<(Vec<u8>, bool, Option<Vec<u8>>), String> {
+) -> Result<StickerMediaOutput, String> {
     match kind {
         StickerSourceKind::Static => {
             let bytes = std::fs::read(source).map_err(|error| error.to_string())?;
@@ -352,7 +356,7 @@ pub fn make_media(
             if final_webp.len() > ANIMATED_LIMIT {
                 return Err(format!(
                     "Sticker is {} KB (WhatsApp's mobile limit is 500 KB). Reduce duration slightly and try again.",
-                    (final_webp.len() + 1023) / 1024
+                    final_webp.len().div_ceil(1024)
                 ));
             }
             Ok((final_webp, true, audio))
@@ -662,7 +666,7 @@ fn decode_animated_image(bytes: &[u8]) -> Result<Vec<(image::RgbaImage, u32)>, S
         for frame in decoder.into_frames() {
             let frame = frame.map_err(|error| format!("Error decoding GIF frame: {error}"))?;
             let (num, den) = frame.delay().numer_denom_ms();
-            let delay = if den == 0 { 100 } else { (num / den).max(20) };
+            let delay = num.checked_div(den).map_or(100, |ms| ms.max(20));
             frames.push((frame.into_buffer(), delay));
             elapsed += u64::from(delay);
             if elapsed >= MAX_ANIMATED_MS || frames.len() >= 180 {
@@ -737,7 +741,7 @@ fn encode_animated_frames(
     if smallest.len() > ANIMATED_PAYLOAD_BUDGET {
         return Err(format!(
             "Animated sticker is {} KB (WhatsApp's mobile limit is 500 KB).",
-            (smallest.len() + 1023) / 1024
+            smallest.len().div_ceil(1024)
         ));
     }
     Ok(smallest)
@@ -760,7 +764,7 @@ fn encode_webp_animation(
             ..Default::default()
         },
     )
-    .map_err(|error| format!("Erro ao inicializar WebP animado: {error:?}"))?;
+    .map_err(|error| format!("Failed to initialize animated WebP encoder: {error:?}"))?;
 
     let mut clock = 0i32;
     let mut idx = 0usize;
@@ -775,7 +779,7 @@ fn encode_webp_animation(
         }
         encoder
             .add_frame(img.as_raw(), clock)
-            .map_err(|error| format!("Erro ao adicionar quadro WebP: {error:?}"))?;
+            .map_err(|error| format!("Failed to add animated WebP frame: {error:?}"))?;
         clock = clock.saturating_add(delay.clamp(20, 4000) as i32);
         added += 1;
         idx += stride.max(1);
@@ -785,7 +789,7 @@ fn encode_webp_animation(
     }
     let data = encoder
         .finalize(clock)
-        .map_err(|error| format!("Erro ao finalizar WebP animado: {error:?}"))?;
+        .map_err(|error| format!("Failed to finalize animated WebP: {error:?}"))?;
     Ok(data.to_vec())
 }
 
@@ -957,7 +961,7 @@ fn make_video_sticker(
         }
         return Err(format!(
             "Sticker is {} KB (WhatsApp's mobile limit is 500 KB). Reduce duration slightly and try again.",
-            (smallest.len() + 1023) / 1024
+            smallest.len().div_ceil(1024)
         ));
     }
 
@@ -965,7 +969,7 @@ fn make_video_sticker(
     let bytes = std::fs::read(source)
         .map_err(|error| format!("Could not read video: {error}"))?;
     let (_, _, _, all_frames) = crate::animation::decode_mp4_rgba(&bytes, 240).ok_or_else(|| {
-        "Could not decode this video without ffmpeg. Install ffmpeg to convert videos em figurinhas.".to_owned()
+        "Could not decode this video without ffmpeg. Install ffmpeg to convert videos into stickers.".to_owned()
     })?;
     let start_ms = (start * 1000.0) as u64;
     let end_ms = ((start + duration) * 1000.0) as u64;

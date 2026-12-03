@@ -5,7 +5,7 @@
 //! avatars fill the rail between the two, so every chat is still one click
 //! away. Beside the list they would only repeat it.
 
-use egui::{Frame, Margin, Rect, Sense, Stroke, Vec2, vec2};
+use egui::{Frame, Margin, Rect, Sense, Vec2, vec2};
 
 use crate::app::App;
 use crate::i18n::gettext;

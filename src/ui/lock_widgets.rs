@@ -57,7 +57,7 @@ pub fn show_method_selector(
                 theme::reveal_focus(&response);
                 response.widget_info(|| {
                     egui::WidgetInfo::selected(
-                        egui::WidgetType::Button,
+                        egui::Role::Button,
                         ui.is_enabled(),
                         active,
                         label.as_ref(),
@@ -389,7 +389,7 @@ fn pin_key_button(
     };
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
-            egui::WidgetType::Button,
+            egui::Role::Button,
             enabled && ui.is_enabled(),
             &accessible,
         )
@@ -573,7 +573,7 @@ pub fn show_pattern_grid_localized(
             }
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(
-                    egui::WidgetType::Button,
+                    egui::Role::Button,
                     enabled && ui.is_enabled(),
                     format!(
                         "{} ({}/{}+)",
@@ -610,8 +610,10 @@ pub fn show_pattern_grid_localized(
                     }
                 }
 
-                if state.dragging && response.dragged() {
-                    if let Some(pos) = pointer_pos {
+                if state.dragging
+                    && response.dragged()
+                    && let Some(pos) = pointer_pos
+                {
                         let moved_far = state
                             .press_pos
                             .is_some_and(|start| start.distance(pos) > 6.0);
@@ -635,7 +637,6 @@ pub fn show_pattern_grid_localized(
                         {
                             append_pattern_node(nodes, node);
                         }
-                    }
                 }
 
                 if response.drag_stopped() {
@@ -985,7 +986,7 @@ mod tests {
         let ctx = egui::Context::default();
         theme::install(&ctx);
         let palette = Palette::dark();
-        let id = Id::new("test-pin-pad");
+        let id = Id::unique("test-pin-pad");
         let mut digits = String::new();
 
         // Type "123" + Enter (too short: must not submit).
@@ -1072,7 +1073,7 @@ mod tests {
         let ctx = egui::Context::default();
         theme::install(&ctx);
         let palette = Palette::dark();
-        let id = Id::new("test-pattern-grid");
+        let id = Id::unique("test-pattern-grid");
         let mut nodes = Vec::new();
         let mut outcome = PatternOutcome::default();
 

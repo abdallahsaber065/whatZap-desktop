@@ -183,12 +183,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .collect();
 
     match app.files_sort {
-        FilesSort::Newest => items.sort_by(|a, b| b.timestamp.cmp(&a.timestamp)),
-        FilesSort::Oldest => items.sort_by(|a, b| a.timestamp.cmp(&b.timestamp)),
-        FilesSort::Largest => items.sort_by(|a, b| b.size.cmp(&a.size)),
-        FilesSort::NameAsc => {
-            items.sort_by(|a, b| a.file_name.to_lowercase().cmp(&b.file_name.to_lowercase()))
-        }
+        FilesSort::Newest => items.sort_by_key(|item| std::cmp::Reverse(item.timestamp)),
+        FilesSort::Oldest => items.sort_by_key(|item| item.timestamp),
+        FilesSort::Largest => items.sort_by_key(|item| std::cmp::Reverse(item.size)),
+        FilesSort::NameAsc => items.sort_by_key(|item| item.file_name.to_lowercase()),
     }
 
     // Header bar.

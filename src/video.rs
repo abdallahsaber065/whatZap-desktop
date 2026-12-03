@@ -1163,11 +1163,10 @@ fn transcode_to_playable_mp4(source: &Path) -> Option<PathBuf> {
             && out.status.success()
             && tmp.is_file()
             && tmp.metadata().is_ok_and(|m| m.len() > 256)
+            && (std::fs::rename(&tmp, &cached).is_ok() || cached.is_file())
         {
-            if std::fs::rename(&tmp, &cached).is_ok() || cached.is_file() {
-                let _ = std::fs::remove_file(&tmp);
-                return Some(cached);
-            }
+            let _ = std::fs::remove_file(&tmp);
+            return Some(cached);
         }
         let _ = std::fs::remove_file(&tmp);
     }

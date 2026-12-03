@@ -2084,8 +2084,10 @@ mod tests {
         assert!(!explicit_cfg.view_once_android_business);
 
         // Round-trip serialization preserves explicit profile and legacy flag sync.
-        let mut settings = GbSettings::default();
-        settings.view_once_android_pairing = true;
+        let mut settings = GbSettings {
+            view_once_android_pairing: true,
+            ..Default::default()
+        };
         settings.set_view_once_pairing_profile(ViewOncePairingProfile::Ios);
         let json = serde_json::to_string(&settings).unwrap();
         let roundtrip: GbSettings = serde_json::from_str(&json).unwrap();
@@ -2368,9 +2370,11 @@ mod tests {
 
     #[test]
     fn download_rules_allows_auto_enforces_pause_limit_and_per_chat_policies() {
-        let mut rules = DownloadRules::default();
-        rules.max_auto_mb = 10;
-        rules.auto_videos = false;
+        let mut rules = DownloadRules {
+            max_auto_mb: 10,
+            auto_videos: false,
+            ..Default::default()
+        };
         rules
             .chat_overrides
             .insert("always@s.whatsapp.net".into(), ChatDownloadPolicy::AlwaysAuto);
@@ -2407,9 +2411,11 @@ mod tests {
 
     #[test]
     fn worker_config_privacy_and_call_blocker_helpers_work_per_chat() {
-        let mut settings = GbSettings::default();
-        settings.preserve_view_once = true;
-        settings.always_online = true;
+        let mut settings = GbSettings {
+            preserve_view_once: true,
+            always_online: true,
+            ..Default::default()
+        };
         settings.chat_privacy.insert(
             "alice@s.whatsapp.net".into(),
             ChatPrivacyOverride {

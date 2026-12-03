@@ -30,7 +30,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     );
 
     // Fullscreen blurred backdrop covering the entire window behind the modal.
-    egui::Area::new(egui::Id::new("zapfast-update-backdrop"))
+    egui::Area::new(egui::Id::unique("zapfast-update-backdrop"))
         .fixed_pos(screen.min)
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {

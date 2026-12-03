@@ -592,6 +592,9 @@ msgstr "تم التحديث إلى WhatZap Desktop v{version}"
 msgid "Version {version} is available"
 msgstr "الإصدار {version} متوفر الآن"
 
+msgid "WhatZap Desktop {version} is available"
+msgstr "يتوفر WhatZap Desktop {version}"
+
 msgid "Update verified — installing and restarting…"
 msgstr "تم التحقق من التحديث — جارٍ التثبيت وإعادة التشغيل…"
 
