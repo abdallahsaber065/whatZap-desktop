@@ -62,7 +62,7 @@ jobs:
           set -euo pipefail
           cargo test --locked --lib --no-run
           test_bin=$(ls -t target/debug/deps/zapfast-*.exe | grep -E 'zapfast-[0-9a-f]+\.exe$' | head -n 1)
-          for m in updates:: ffmpeg:: browser:: safety:: settings:: archive::backup:: archive::encryption::; do
+          for m in pdf_viewer:: theme:: updates:: ffmpeg:: browser:: safety:: settings:: archive::backup:: archive::encryption::; do
             "$test_bin" "$m"
           done
       - name: Full test suite (on demand)

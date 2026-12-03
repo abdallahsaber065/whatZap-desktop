@@ -362,6 +362,8 @@ pub enum Command {
         chat: ChatId,
         around: Option<String>,
     },
+    /// Loads recent shared documents across all non-locked chats for the Files Overview page.
+    LoadAllFiles,
     Download {
         /// Asked for by the reader: no size limit, a deadline that grows
         /// with the file.
@@ -1546,6 +1548,8 @@ pub enum Event {
         around: Option<String>,
         items: Vec<crate::model::MediaItem>,
     },
+    /// Shared documents across all non-locked chats, newest first, answering `Command::LoadAllFiles`.
+    AllFiles(Vec<crate::model::SharedFileRow>),
     ChatUpdated(Box<Chat>),
     /// Active pins of one chat, for the line under its header.
     Pins {

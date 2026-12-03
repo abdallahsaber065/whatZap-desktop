@@ -45,6 +45,9 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         preview_keys(app, ctx);
         return;
     }
+    if app.document_viewer.is_some() {
+        return;
+    }
     if app.sticker_view.is_some() {
         sticker_view_keys(app, ctx);
         return;
@@ -345,7 +348,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             // A narrow window shows the picked call's chat over the history:
             // Escape goes back to it, as the chat's Back does.
             actions.push(Action::CloseChat);
-        } else if app.page == Page::Settings || app.page == Page::Calls {
+        } else if app.page == Page::Settings || app.page == Page::Calls || app.page == Page::Files {
             actions.push(Action::Open(Page::Chats));
         } else if search_focused || !app.search.is_empty() {
             if !app.search.is_empty() {

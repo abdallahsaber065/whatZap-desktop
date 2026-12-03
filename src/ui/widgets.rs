@@ -36,6 +36,12 @@ impl Line {
         ui.painter().galley(pos, self.galley.clone(), fallback);
         emoji::paint(ui, &self.galley, pos, &self.placements);
     }
+
+    /// Allocates exact line size in `ui` and paints the line at its top-left.
+    pub fn paint_in(&self, ui: &mut Ui, fallback: Color32) {
+        let (rect, _) = ui.allocate_exact_size(self.size(), Sense::hover());
+        self.paint(ui, rect.min, fallback);
+    }
 }
 
 /// Lays out text within `width` and `max_rows`, with an ellipsis and color emoji.
@@ -2063,6 +2069,35 @@ pub fn filter_chip(
     selected: bool,
 ) -> egui::Response {
     dotted_chip(ui, palette, None, label, count, selected)
+}
+
+/// Compact pill chip button without a count badge.
+pub fn chip_button(ui: &mut Ui, palette: &Palette, label: &str, selected: bool) -> egui::Response {
+    filter_chip(ui, palette, label, 0, selected)
+}
+
+/// Primary accent-filled rounded pill button.
+pub fn accent_button(ui: &mut Ui, palette: &Palette, label: &str) -> egui::Response {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), theme::semibold(13.0), palette.on_accent);
+    let size = vec2(galley.size().x + 24.0, 32.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let fill = if response.hovered() {
+            palette.accent_hover
+        } else {
+            palette.accent
+        };
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(16), fill);
+        let pos = pos2(
+            rect.center().x - galley.size().x / 2.0,
+            rect.center().y - galley.size().y / 2.0,
+        );
+        ui.painter().galley(pos, galley, palette.on_accent);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// A filter chip led by a coloured dot, for filters the user named and

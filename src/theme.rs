@@ -168,6 +168,37 @@ impl Palette {
         }
     }
 
+    /// Official WhatsApp Desktop Modern Dark (2025/2026): neutral warm charcoal
+    /// surfaces, crisp WhatsApp emerald green accents, deep green outgoing
+    /// bubbles, and WCAG AA readable secondary/dim typography.
+    pub fn modern_dark() -> Self {
+        Self {
+            dark: true,
+            window: Color32::from_rgb(0x16, 0x17, 0x17),
+            panel: Color32::from_rgb(0x16, 0x17, 0x17),
+            surface: Color32::from_rgb(0x24, 0x26, 0x26),
+            surface_hover: Color32::from_rgb(0x2e, 0x31, 0x31),
+            surface_active: Color32::from_rgb(0x36, 0x3a, 0x3a),
+            outline: Color32::from_rgb(0x2d, 0x30, 0x30),
+            text: Color32::from_rgb(0xf5, 0xf6, 0xf6),
+            secondary: Color32::from_rgb(0xa6, 0xac, 0xab),
+            dim: Color32::from_rgb(0x94, 0x9a, 0x99),
+            accent: Color32::from_rgb(0x21, 0xc0, 0x63),
+            accent_hover: Color32::from_rgb(0x28, 0xd1, 0x6e),
+            on_accent: Color32::from_rgb(0x0b, 0x14, 0x1a),
+            danger: Color32::from_rgb(0xf1, 0x5c, 0x6d),
+            warning: Color32::from_rgb(0xff, 0xd2, 0x79),
+            overlay: Color32::from_rgb(0x23, 0x26, 0x26),
+            shadow: Color32::from_black_alpha(150),
+            chat: Color32::from_rgb(0x16, 0x17, 0x17),
+            bubble_in: Color32::from_rgb(0x24, 0x26, 0x26),
+            bubble_out: Color32::from_rgb(0x14, 0x4d, 0x37),
+            link: Color32::from_rgb(0x53, 0xbd, 0xeb),
+            read: Color32::from_rgb(0x53, 0xbd, 0xeb),
+            bubbles: BubbleStyle::WhatsApp,
+        }
+    }
+
     /// A dark theme in the neutral greys of macOS, with bubbles shaped and
     /// coloured as a default Mac's Messages draws them: others' in its grey,
     /// yours in iMessage blue with white text, shaded down the view. The
@@ -1789,6 +1820,7 @@ mod tests {
     #[test]
     fn built_in_text_colours_reach_aa() {
         for (name, p) in [
+            ("modern_dark", Palette::modern_dark()),
             ("crimson", Palette::crimson()),
             ("dark", Palette::dark()),
             ("light", Palette::light()),

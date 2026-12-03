@@ -693,6 +693,8 @@ pub struct App {
     pauses_media: bool,
     /// Image currently shown in the native preview.
     pub image_preview: Option<PreviewState>,
+    /// Built-in PDF / text / ZIP document viewer modal state.
+    pub document_viewer: Option<crate::pdf_viewer::DocumentViewerState>,
     /// The motion photo whose clip plays over it: its chat and message.
     pub motion_playing: Option<(ChatId, String)>,
     /// Sticker currently shown large.
@@ -872,6 +874,15 @@ pub struct App {
     /// What the Settings page is filtered by.
     pub settings_search: String,
     pub focus_settings_search: bool,
+    /// Active category tab in the 2-pane Settings layout.
+    pub settings_tab: crate::model::SettingsTab,
+    /// Shared documents across all non-locked chats for the Files Overview page.
+    pub all_files: Vec<crate::model::SharedFileRow>,
+    pub all_files_loaded: bool,
+    pub files_search: String,
+    pub files_filter: crate::model::FilesFilter,
+    pub files_sort: crate::model::FilesSort,
+    pub files_grid_mode: bool,
     pub quit_requested: bool,
     pub window_focused: bool,
     /// A notification went out this frame: highlight the taskbar entry of a
@@ -1621,10 +1632,12 @@ impl App {
         let palette = settings
             .cached_palette()
             .unwrap_or_else(|| match settings.theme {
+                ThemeChoice::ModernDark => Palette::modern_dark(),
                 ThemeChoice::Crimson => Palette::crimson(),
                 ThemeChoice::Light => Palette::light(),
                 ThemeChoice::Messages => Palette::messages(),
-                _ => Palette::dark(),
+                ThemeChoice::Dark => Palette::dark(),
+                ThemeChoice::System => Palette::modern_dark(),
             });
         let locale = crate::i18n::resolve(settings.interface_language);
         // With a password, PIN, or pattern set, ZapFast starts locked.
@@ -1751,6 +1764,7 @@ impl App {
             media_hold: None,
             pauses_media: false,
             image_preview: None,
+            document_viewer: None,
             motion_playing: None,
             sticker_view: None,
             viewer_media: Vec::new(),
@@ -1833,6 +1847,13 @@ impl App {
             focus_search: false,
             settings_search: String::new(),
             focus_settings_search: false,
+            settings_tab: crate::model::SettingsTab::default(),
+            all_files: Vec::new(),
+            all_files_loaded: false,
+            files_search: String::new(),
+            files_filter: crate::model::FilesFilter::default(),
+            files_sort: crate::model::FilesSort::default(),
+            files_grid_mode: true,
             quit_requested: false,
             window_focused: false,
             wants_attention: false,
@@ -2155,6 +2176,9 @@ impl App {
         self.voice_wanted = None;
         self.recording = None;
         self.image_preview = None;
+        self.document_viewer = None;
+        self.all_files.clear();
+        self.all_files_loaded = false;
         self.viewer_media.clear();
         self.viewer_media_chat = None;
         self.viewer_media_state.clear();
@@ -4156,6 +4180,12 @@ impl App {
                 // account that is not on screen, arrives too late to matter.
                 if live && self.viewer_media_chat.as_deref() == Some(chat.as_str()) {
                     self.viewer_media = items;
+                }
+            }
+            Event::AllFiles(files) => {
+                if live {
+                    self.all_files = files;
+                    self.all_files_loaded = true;
                 }
             }
             Event::ChatUpdated(chat) => {
@@ -8266,7 +8296,9 @@ impl App {
     fn apply_theme(&mut self, ctx: &egui::Context) {
         let preference = self.settings.cached_palette().map_or_else(
             || match self.settings.theme {
-                ThemeChoice::Crimson | ThemeChoice::Dark => egui::ThemePreference::Dark,
+                ThemeChoice::ModernDark | ThemeChoice::Crimson | ThemeChoice::Dark => {
+                    egui::ThemePreference::Dark
+                }
                 ThemeChoice::Light => egui::ThemePreference::Light,
                 // Messages follows the system's appearance, as Messages does.
                 ThemeChoice::System | ThemeChoice::Messages => egui::ThemePreference::System,
@@ -8316,7 +8348,9 @@ impl App {
             .settings
             .cached_palette()
             .unwrap_or_else(|| match self.settings.theme {
+                ThemeChoice::ModernDark => Palette::modern_dark(),
                 ThemeChoice::Crimson => Palette::crimson(),
+                ThemeChoice::Dark => Palette::dark(),
                 ThemeChoice::Messages => {
                     if dark {
                         Palette::messages()
@@ -8324,7 +8358,7 @@ impl App {
                         Palette::messages_light()
                     }
                 }
-                _ if dark => Palette::dark(),
+                _ if dark => Palette::modern_dark(),
                 _ => Palette::light(),
             });
         if crate::theme::apply_text_rendering_change(ctx) {
@@ -8532,6 +8566,11 @@ impl App {
                     }
                     // The rail's destinations take turns: Calls replaces the
                     // starred messages as it replaces the chats.
+                    self.show_starred = false;
+                }
+                if page == Page::Files {
+                    self.all_files_loaded = true;
+                    self.backend.send(Command::LoadAllFiles);
                     self.show_starred = false;
                 }
                 // Typed passwords do not wait in a form nobody sees.
@@ -9187,6 +9226,86 @@ impl App {
                 if let Some(preview) = &mut self.image_preview {
                     preview.show_album_item(path, item.id.clone(), item.card);
                 }
+            }
+            Action::OpenDocument {
+                path,
+                file_name,
+                chat,
+                message,
+                sender,
+                timestamp,
+            } => {
+                let chat_docs: Vec<crate::pdf_viewer::ChatDocItem> = self
+                    .conversations
+                    .get(&chat)
+                    .map(|conv| {
+                        conv.messages
+                            .iter()
+                            .filter_map(|m| {
+                                let Content::Document {
+                                    media,
+                                    file_name,
+                                    pages,
+                                    ..
+                                } = &m.content
+                                else {
+                                    return None;
+                                };
+                                let p = media.path.as_ref().filter(|p| {
+                                    p.is_file() && crate::pdf_viewer::is_quick_previewable(p)
+                                })?;
+                                Some(crate::pdf_viewer::ChatDocItem {
+                                    chat: chat.clone(),
+                                    message: m.id.clone(),
+                                    sender: if m.from_me {
+                                        "You".to_owned()
+                                    } else {
+                                        m.sender_name.clone().unwrap_or_default()
+                                    },
+                                    timestamp: m.timestamp,
+                                    file_name: file_name.clone(),
+                                    path: Some(p.clone()),
+                                    pages: *pages,
+                                    size: media.size,
+                                    mime: media.mime.clone(),
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                self.image_preview = None;
+                self.sticker_view = None;
+                self.document_viewer = Some(crate::pdf_viewer::DocumentViewerState::open(
+                    path,
+                    file_name,
+                    chat,
+                    message,
+                    sender,
+                    timestamp,
+                    chat_docs,
+                    ctx.clone(),
+                ));
+            }
+            Action::CloseDocumentViewer => {
+                self.document_viewer = None;
+            }
+            Action::PrintFile(path) => {
+                if !path.is_file() {
+                    self.toast("File is no longer available on disk.");
+                } else {
+                    let result = print_local_file(&path);
+                    match result {
+                        Ok(()) => self.toast("Sent document to printer."),
+                        Err(err) => self.toast(format!("Could not print document: {err}")),
+                    }
+                }
+            }
+            Action::SelectSettingsTab(tab) => {
+                self.settings_tab = tab;
+            }
+            Action::RefreshAllFiles => {
+                self.all_files_loaded = true;
+                self.backend.send(Command::LoadAllFiles);
             }
             Action::OpenFile(path) => self.open_in_another_app(path, |path| {
                 open::that_detached(path).map_err(|error| error.to_string())
@@ -15540,6 +15659,41 @@ fn composer_format_spans(
         from += line.len() + 1;
     }
     spans
+}
+
+/// Sends a local document to the operating system's print spooler without
+/// blocking the UI thread.
+fn print_local_file(path: &std::path::Path) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let escaped = path.to_string_lossy().replace('\'', "''");
+        let script = format!("Start-Process -FilePath '{escaped}' -Verb Print");
+        std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("lpr")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        std::process::Command::new("lp")
+            .arg(path)
+            .spawn()
+            .or_else(|_| std::process::Command::new("lpr").arg(path).spawn())
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
 }
 
 #[cfg(test)]

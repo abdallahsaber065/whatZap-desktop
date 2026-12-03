@@ -2433,6 +2433,7 @@ fn thumbnail(
 /// The chat's documents, newest first: a file icon, the name, and its
 /// pages, size and day. A row goes to its message.
 fn docs_list(app: &mut App, ui: &mut egui::Ui, listing: &ChatMedia, overlay: bool) {
+    use crate::pdf_viewer::FileCategory;
     let palette = app.palette;
     if listing.docs.is_empty() {
         widgets::empty_state(
@@ -2444,13 +2445,82 @@ fn docs_list(app: &mut App, ui: &mut egui::Ui, listing: &ChatMedia, overlay: boo
         );
         return;
     }
+
+    let filter_id = egui::Id::unique(("info-docs-filter", listing.chat.as_str()));
+    let mut active_filter = ui
+        .ctx()
+        .data(|d| d.get_temp::<u8>(filter_id))
+        .unwrap_or(0);
+
+    Frame::new()
+        .inner_margin(Margin::symmetric(MARGIN as i8, 8))
+        .show(ui, |ui| {
+            widgets::chip_scroll_row(ui, "info-docs-chips", |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    for (idx, label) in [
+                        (0u8, "All"),
+                        (1, "PDF"),
+                        (2, "Docs"),
+                        (3, "Archives"),
+                        (4, "Other"),
+                    ] {
+                        if widgets::chip_button(ui, &palette, label, active_filter == idx)
+                            .clicked()
+                        {
+                            active_filter = idx;
+                            ui.ctx().data_mut(|d| d.insert_temp(filter_id, idx));
+                        }
+                    }
+                });
+            });
+        });
+
+    let filtered: Vec<&Message> = listing
+        .docs
+        .iter()
+        .filter(|message| {
+            let Content::Document {
+                media, file_name, ..
+            } = &message.content
+            else {
+                return false;
+            };
+            let cat = FileCategory::classify(file_name, &media.mime);
+            match active_filter {
+                1 => cat == FileCategory::Pdf,
+                2 => matches!(
+                    cat,
+                    FileCategory::Document
+                        | FileCategory::Spreadsheet
+                        | FileCategory::Presentation
+                        | FileCategory::CodeText
+                ),
+                3 => cat == FileCategory::Archive,
+                4 => cat == FileCategory::Other,
+                _ => true,
+            }
+        })
+        .collect();
+
+    if filtered.is_empty() {
+        widgets::empty_state(
+            ui,
+            &palette,
+            Icon::FileText,
+            "No files in this filter",
+            "Try switching back to All to see every document shared in this chat.",
+        );
+        return;
+    }
+
     // `show_rows` reads the spacing from outside its closure.
     ui.spacing_mut().item_spacing.y = 0.0;
     egui::ScrollArea::vertical()
         .id_salt(("info-docs", listing.chat.as_str()))
         .auto_shrink([false, false])
-        .show_rows(ui, ROW_HEIGHT, listing.docs.len(), |ui, range| {
-            for message in &listing.docs[range] {
+        .show_rows(ui, ROW_HEIGHT, filtered.len(), |ui, range| {
+            for message in &filtered[range] {
                 let Content::Document {
                     media,
                     file_name,
@@ -2460,12 +2530,105 @@ fn docs_list(app: &mut App, ui: &mut egui::Ui, listing: &ChatMedia, overlay: boo
                 else {
                     continue;
                 };
+                let cat = FileCategory::classify(file_name, &media.mime);
                 let mut detail = Vec::new();
                 detail.extend(super::conversation::page_count(app.locale, *pages));
                 detail.push(crate::util::bytes(media.size));
                 detail.push(crate::util::chat_stamp(app.locale, message.timestamp));
-                if item_row(app, ui, Icon::FileText, file_name, &detail.join(" · ")).clicked() {
+
+                let (rect, response) = ui
+                    .allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+                let jump_rect = Rect::from_center_size(
+                    pos2(rect.right() - MARGIN - 14.0, rect.center().y),
+                    Vec2::splat(28.0),
+                );
+                let jump_resp = ui
+                    .interact(
+                        jump_rect,
+                        ui.scope_id().with(("doc-jump", &message.id)),
+                        Sense::click(),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text("Jump to message in chat");
+
+                if ui.is_rect_visible(rect) {
+                    if response.hovered() {
+                        ui.painter().rect_filled(rect, 0.0, palette.surface_hover);
+                    }
+                    let tile = Rect::from_center_size(
+                        pos2(rect.left() + MARGIN + 20.0, rect.center().y),
+                        Vec2::splat(40.0),
+                    );
+                    ui.painter()
+                        .rect_filled(tile, CornerRadius::same(8), cat.badge_color());
+                    ui.painter().text(
+                        tile.center(),
+                        egui::Align2::CENTER_CENTER,
+                        cat.badge(),
+                        theme::bold(10.5),
+                        egui::Color32::WHITE,
+                    );
+                    let left = tile.right() + 12.0;
+                    let width = (jump_rect.left() - 6.0 - left).max(40.0);
+                    let name =
+                        widgets::line(ui, file_name, theme::medium(13.5), palette.text, width, 1);
+                    name.paint(ui, pos2(left, rect.top() + 12.0), palette.text);
+                    let line = widgets::line(
+                        ui,
+                        &detail.join(" · "),
+                        theme::regular(12.0),
+                        palette.dim,
+                        width,
+                        1,
+                    );
+                    line.paint(ui, pos2(left, rect.top() + 33.0), palette.dim);
+                    theme::paint_icon(
+                        ui,
+                        Icon::MessageCircle,
+                        jump_rect,
+                        15.0,
+                        if jump_resp.hovered() {
+                            palette.text
+                        } else {
+                            palette.secondary
+                        },
+                    );
+                    ui.painter().hline(
+                        left..=rect.right() - MARGIN,
+                        rect.bottom() - 0.5,
+                        Stroke::new(1.0, palette.outline),
+                    );
+                }
+
+                if jump_resp.clicked() {
                     go_to(app, message, overlay);
+                } else if response
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    if let Some(path) = &media.path
+                        && path.is_file()
+                    {
+                        if crate::pdf_viewer::is_quick_previewable(path) {
+                            let sender = if message.from_me {
+                                "You".to_owned()
+                            } else {
+                                message.sender_name.clone().unwrap_or_default()
+                            };
+                            app.actions.push(Action::OpenDocument {
+                                path: path.clone(),
+                                file_name: file_name.clone(),
+                                chat: listing.chat.clone(),
+                                message: message.id.clone(),
+                                sender,
+                                timestamp: message.timestamp,
+                            });
+                        } else {
+                            app.actions.push(Action::OpenFile(path.clone()));
+                        }
+                    } else {
+                        go_to(app, message, overlay);
+                    }
                 }
             }
         });

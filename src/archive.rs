@@ -171,6 +171,8 @@ CREATE INDEX IF NOT EXISTS messages_stickers ON messages (from_me, timestamp)
     WHERE json_extract(content, '$.kind') = 'sticker';
 CREATE INDEX IF NOT EXISTS messages_calls ON messages (timestamp)
     WHERE json_extract(content, '$.kind') = 'call';
+CREATE INDEX IF NOT EXISTS messages_documents ON messages (timestamp)
+    WHERE json_extract(content, '$.kind') = 'document';
 CREATE TABLE IF NOT EXISTS contacts (
     id TEXT PRIMARY KEY,
     full_name TEXT,
@@ -2553,6 +2555,80 @@ impl Archive {
             list.extend(items);
         }
         Ok(list)
+    }
+
+    /// Recent document messages across all non-locked chats, newest first, for
+    /// the global Files Overview page.
+    pub fn all_documents(&self, limit: usize) -> Result<Vec<crate::model::SharedFileRow>> {
+        let mut statement = self.connection.prepare(
+            "SELECT m.chat, c.name, m.id, m.sender, m.sender_name, m.from_me, m.timestamp, m.content, m.thumbnail
+             FROM messages m
+             JOIN chats c ON c.id = m.chat
+             WHERE COALESCE(c.locked, 0) = 0
+               AND json_valid(m.content)
+               AND json_extract(m.content, '$.kind') = 'document'
+             ORDER BY m.timestamp DESC, m.rowid DESC
+             LIMIT ?1",
+        )?;
+        let rows = statement.query_map(params![limit as i64], |row| {
+            let chat: String = row.get(0)?;
+            let chat_name: String = row.get(1)?;
+            let message_id: String = row.get(2)?;
+            let sender: String = row.get(3)?;
+            let sender_name: Option<String> = row.get(4)?;
+            let from_me: bool = row.get(5)?;
+            let timestamp: i64 = row.get(6)?;
+            let raw: String = row.get(7)?;
+            let thumbnail: Option<Vec<u8>> = row.get(8)?;
+            Ok((
+                chat,
+                chat_name,
+                message_id,
+                sender,
+                sender_name,
+                from_me,
+                timestamp,
+                raw,
+                thumbnail,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (chat, chat_name, message_id, sender, sender_name, from_me, timestamp, raw, thumbnail) =
+                row?;
+            let Ok(Content::Document {
+                media,
+                file_name,
+                pages,
+                ..
+            }) = serde_json::from_str::<Content>(&raw)
+            else {
+                continue;
+            };
+            let existing_path = media.path.filter(|p| p.is_file());
+            let sender_label = if from_me {
+                "You".to_owned()
+            } else {
+                sender_name
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| sender.clone())
+            };
+            out.push(crate::model::SharedFileRow {
+                chat,
+                chat_name,
+                message_id,
+                sender: sender_label,
+                from_me,
+                timestamp,
+                file_name,
+                mime: media.mime,
+                size: media.size,
+                pages,
+                path: existing_path,
+                thumbnail,
+            });
+        }
+        Ok(out)
     }
 
     /// Attachment paths of one chat.
@@ -7483,5 +7559,51 @@ mod media_path_tests {
         assert_eq!(sigs.stuck_sent_count, 0);
         assert_eq!(sigs.oldest_stuck_sent_ts, None);
         assert!(!sigs.group_active_after_stuck_sent);
+    }
+
+    #[test]
+    fn all_documents_excludes_locked_chats_and_sorts_newest_first() {
+        let archive = Archive::in_memory().expect("opens");
+        let open_chat = "15551112222@s.whatsapp.net";
+        let locked_chat = "15553334444@s.whatsapp.net";
+        archive.ensure_chat(open_chat, "Open Chat").unwrap();
+        archive.ensure_chat(locked_chat, "Secret Chat").unwrap();
+        archive.set_locked(locked_chat, true).unwrap();
+
+        let doc = |chat: &str, id: &str, ts: i64, name: &str| {
+            let mut m = super::tests::message(chat, id, ts, false);
+            m.content = Content::Document {
+                media: crate::model::Media {
+                    mime: "application/pdf".into(),
+                    size: 4096,
+                    width: None,
+                    height: None,
+                    album: None,
+                    path: None,
+                    view_once: false,
+                    state: crate::model::MediaState::Idle,
+                },
+                file_name: name.into(),
+                caption: None,
+                pages: Some(3),
+            };
+            m
+        };
+
+        archive
+            .insert_message(&doc(open_chat, "d1", 100, "older.pdf"), None)
+            .unwrap();
+        archive
+            .insert_message(&doc(open_chat, "d2", 200, "newer.pdf"), None)
+            .unwrap();
+        archive
+            .insert_message(&doc(locked_chat, "d3", 300, "secret.pdf"), None)
+            .unwrap();
+
+        let files = archive.all_documents(50).unwrap();
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].file_name, "newer.pdf");
+        assert_eq!(files[0].pages, Some(3));
+        assert_eq!(files[1].file_name, "older.pdf");
     }
 }

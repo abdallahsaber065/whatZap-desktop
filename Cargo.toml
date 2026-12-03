@@ -1,6 +1,6 @@
 [package]
 name = "zapfast"
-version = "0.24.2"
+version = "0.25.0"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
@@ -141,6 +141,11 @@ gethostname = "1"
 # Rasterizes the SVG logo for windows, the tray, and notifications. Already
 # included through egui_extras.
 resvg = { version = "0.45", default-features = false }
+# Pure-Rust PDF parser, interpreter, and rasterizer for the built-in PDF viewer
+# and document page-1 thumbnails (zero C/C++ DLLs, MIT/Apache-2.0).
+hayro = "0.9"
+hayro-interpret = "0.9"
+hayro-syntax = "0.9"
 
 openh264 = "0.9"
 # The encoder option a call's camera uses to change its bitrate mid-stream,

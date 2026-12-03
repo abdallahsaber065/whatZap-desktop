@@ -12665,65 +12665,126 @@ fn attachment(
     view: &View<'_>,
     message: &Message,
     media: &Media,
-    icon: Icon,
+    _icon: Icon,
     title: &str,
     detail: &str,
     width: f32,
     actions: &mut Vec<Action>,
 ) {
     let palette = view.palette;
+    let category = crate::pdf_viewer::FileCategory::classify(title, &media.mime);
     let response = Frame::new()
         .fill(palette.window.gamma_multiply(0.35))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::symmetric(10, 8))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::ZERO)
         .show(ui, |ui| {
-            // Include margins in the settled row width.
-            let card = (width - 20.0).max(0.0);
+            let card = width.max(0.0);
             ui.set_width(card);
 
-            let disc = |ui: &mut egui::Ui| {
-                let (disc, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
-                ui.painter().circle_filled(
-                    disc.center(),
-                    18.0,
-                    palette.accent.gamma_multiply(0.25),
+            // Official WhatsApp style page-1 preview banner above PDF/document cards
+            // whenever a document thumbnail is present.
+            if let Some(thumb) = message.thumbnail.as_deref()
+                && !thumb.is_empty()
+            {
+                let preview_h = 132.0;
+                let (preview_rect, _) =
+                    ui.allocate_exact_size(vec2(card, preview_h), Sense::hover());
+                let uri = thumbnail_uri(ui.ctx(), &view.chat.id, &message.id, thumb);
+                ui.painter().rect_filled(
+                    preview_rect,
+                    CornerRadius {
+                        nw: 10,
+                        ne: 10,
+                        sw: 0,
+                        se: 0,
+                    },
+                    egui::Color32::WHITE,
                 );
-                theme::paint_icon(ui, icon, disc, 18.0, palette.accent);
-            };
-            let action = |ui: &mut egui::Ui| match (&media.path, &media.state) {
-                (Some(_), _) => {
-                    theme::icon(ui, Icon::ExternalLink, 18.0, palette.secondary);
-                }
-                (None, MediaState::Downloading) => {
-                    theme::progress(ui, 18.0, download_fraction(view, message), palette.accent);
-                }
-                (None, _) => {
-                    theme::icon(ui, Icon::Download, 18.0, palette.secondary);
-                }
-            };
-            let column = |ui: &mut egui::Ui| {
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    // Reserve 70 points for the icon, action, and gaps.
-                    ui.set_width((card - 70.0).max(0.0));
-                    widgets::rich_text(ui, title, theme::medium(14.0), palette.text);
-                    let detail = match &media.state {
-                        MediaState::Failed(error) => format!("{error}. Click to retry."),
-                        _ => detail.to_owned(),
+                egui::Image::new(uri)
+                    .fit_to_exact_size(preview_rect.size())
+                    .corner_radius(CornerRadius {
+                        nw: 10,
+                        ne: 10,
+                        sw: 0,
+                        se: 0,
+                    })
+                    .paint_at(ui, preview_rect);
+                ui.painter().hline(
+                    preview_rect.x_range(),
+                    preview_rect.bottom() - 0.5,
+                    Stroke::new(1.0, palette.outline.gamma_multiply(0.6)),
+                );
+            }
+
+            Frame::new()
+                .inner_margin(Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    let inner_w = (card - 20.0).max(0.0);
+                    let badge_tile = |ui: &mut egui::Ui| {
+                        let (tile, _) = ui.allocate_exact_size(Vec2::splat(38.0), Sense::hover());
+                        ui.painter().rect_filled(
+                            tile,
+                            CornerRadius::same(8),
+                            category.badge_color(),
+                        );
+                        ui.painter().text(
+                            tile.center(),
+                            egui::Align2::CENTER_CENTER,
+                            category.badge(),
+                            theme::bold(10.5),
+                            egui::Color32::WHITE,
+                        );
                     };
-                    theme::text(ui, detail, theme::regular(12.0), palette.secondary);
+                    let action = |ui: &mut egui::Ui| match (&media.path, &media.state) {
+                        (Some(path), _) => {
+                            let ic = if crate::pdf_viewer::is_quick_previewable(path) {
+                                Icon::Eye
+                            } else {
+                                Icon::ExternalLink
+                            };
+                            theme::icon(ui, ic, 18.0, palette.secondary);
+                        }
+                        (None, MediaState::Downloading) => {
+                            theme::progress(
+                                ui,
+                                18.0,
+                                download_fraction(view, message),
+                                palette.accent,
+                            );
+                        }
+                        (None, _) => {
+                            theme::icon(ui, Icon::Download, 18.0, palette.secondary);
+                        }
+                    };
+                    let column = |ui: &mut egui::Ui| {
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            // Reserve 74 points for the badge tile, action icon, and gaps.
+                            ui.set_width((inner_w - 74.0).max(0.0));
+                            widgets::rich_text(ui, title, theme::medium(14.0), palette.text);
+                            let detail = match &media.state {
+                                MediaState::Failed(error) => format!("{error}. Click to retry."),
+                                _ => {
+                                    if detail.is_empty() {
+                                        category.badge().to_owned()
+                                    } else {
+                                        format!("{detail} · {}", category.badge())
+                                    }
+                                }
+                            };
+                            theme::text(ui, detail, theme::regular(12.0), palette.secondary);
+                        });
+                    };
+                    ui.allocate_ui_with_layout(
+                        vec2(inner_w, 52.0),
+                        Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            badge_tile(ui);
+                            column(ui);
+                            action(ui);
+                        },
+                    );
                 });
-            };
-            // Fix the row left-to-right at the card width in own bubbles.
-            ui.allocate_ui_with_layout(
-                vec2(card, 52.0),
-                Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    disc(ui);
-                    column(ui);
-                    action(ui);
-                },
-            );
         })
         .response;
     let kind = download_kind(&message.content).unwrap_or(crate::gb::DownloadMediaKind::Document);
@@ -12762,6 +12823,24 @@ fn attachment(
         match &media.path {
             Some(path) if crate::image_preview::is_video(path) => {
                 actions.push(expand_video_action(&message.id, path));
+            }
+            Some(path) if crate::pdf_viewer::is_quick_previewable(path) => {
+                let sender = if message.from_me {
+                    "You".to_owned()
+                } else {
+                    message
+                        .sender_name
+                        .clone()
+                        .unwrap_or_else(|| view.chat.name.clone())
+                };
+                actions.push(Action::OpenDocument {
+                    path: path.clone(),
+                    file_name: title.to_owned(),
+                    chat: view.chat.id.clone(),
+                    message: message.id.clone(),
+                    sender,
+                    timestamp: message.timestamp,
+                });
             }
             Some(path) => actions.push(Action::OpenFile(path.clone())),
             None if !matches!(media.state, MediaState::Downloading) => {

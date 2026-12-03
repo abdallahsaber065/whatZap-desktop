@@ -29,13 +29,19 @@ pub(crate) fn unhex(value: &str) -> Option<Vec<u8>> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeChoice {
-    /// Default ZapFast Plus AMOLED Black + Crimson Red theme matching the logo.
+    /// Official WhatsApp Desktop Modern Dark (2025/2026 neutral charcoal + green).
     #[default]
+    #[serde(alias = "modern_dark", alias = "modern-dark", alias = "whatsapp")]
+    ModernDark,
+    /// Classic WhatsApp teal-slate dark theme.
+    Dark,
+    /// Official WhatsApp Light theme.
+    Light,
+    /// Follow the operating system's Light / Dark preference.
+    System,
+    /// ZapFast Plus AMOLED Black + Crimson Red theme.
     #[serde(alias = "amoled_red", alias = "amoled-red")]
     Crimson,
-    Dark,
-    Light,
-    System,
     /// macOS's greys, light or dark as the system is, with bubbles shaped as
     /// Messages draws them.
     Messages,
@@ -46,19 +52,21 @@ impl ThemeChoice {
     /// desktop through its window where the platform can, and is opaque in
     /// its own colours elsewhere (see [`crate::backdrop`]).
     pub const ALL: &[ThemeChoice] = &[
-        Self::Crimson,
-        Self::System,
+        Self::ModernDark,
         Self::Light,
+        Self::System,
         Self::Dark,
+        Self::Crimson,
         Self::Messages,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Crimson => "AMOLED Crimson",
-            Self::Dark => "Dark",
-            Self::Light => "Light",
+            Self::ModernDark => "WhatsApp Dark (Modern)",
+            Self::Dark => "WhatsApp Dark (Classic)",
+            Self::Light => "WhatsApp Light",
             Self::System => "Follow system",
+            Self::Crimson => "AMOLED Crimson",
             Self::Messages => "Messages",
         }
     }
@@ -585,7 +593,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             version: SETTINGS_VERSION,
-            theme: ThemeChoice::Crimson,
+            theme: ThemeChoice::ModernDark,
             messages_theme: false,
             font: FontChoice::System,
             custom_titlebar: false,
@@ -1050,17 +1058,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn theme_defaults_to_crimson_for_new_and_missing_settings() {
-        assert_eq!(ThemeChoice::default(), ThemeChoice::Crimson);
-        assert_eq!(Settings::default().theme, ThemeChoice::Crimson);
+    fn theme_defaults_to_modern_dark_for_new_and_missing_settings() {
+        assert_eq!(ThemeChoice::default(), ThemeChoice::ModernDark);
+        assert_eq!(Settings::default().theme, ThemeChoice::ModernDark);
 
         let dir = tempfile::tempdir().unwrap();
         let missing_path = dir.path().join("missing-settings.json");
-        assert_eq!(Settings::load(&missing_path).theme, ThemeChoice::Crimson);
+        assert_eq!(
+            Settings::load(&missing_path).theme,
+            ThemeChoice::ModernDark
+        );
 
         let path = dir.path().join("settings.json");
         std::fs::write(&path, "{}").unwrap();
-        assert_eq!(Settings::load(&path).theme, ThemeChoice::Crimson);
+        assert_eq!(Settings::load(&path).theme, ThemeChoice::ModernDark);
     }
 
     #[test]
@@ -1069,6 +1080,7 @@ mod tests {
         let path = dir.path().join("settings.json");
 
         for theme in [
+            ThemeChoice::ModernDark,
             ThemeChoice::Crimson,
             ThemeChoice::Dark,
             ThemeChoice::Light,

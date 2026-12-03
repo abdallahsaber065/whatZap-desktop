@@ -10,6 +10,7 @@ mod chat_export;
 pub mod chats;
 pub mod conversation;
 pub mod dialogs;
+pub mod files;
 pub(crate) mod focus;
 pub mod gb;
 mod glass;
@@ -27,6 +28,7 @@ pub mod message_info;
 pub mod new_group;
 pub(crate) mod overlay;
 pub mod pane;
+pub mod pdf_viewer;
 pub mod picker;
 pub mod polls;
 pub mod rail;
@@ -70,6 +72,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         && app.reaction_target.is_none()
         && app.recording.is_none()
         && app.image_preview.is_none()
+        && app.document_viewer.is_none()
         && app.picture_edit.is_none()
         && app.sticker_view.is_none()
         && app.emoji_start.is_none()
@@ -121,6 +124,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     picker::show(app, ctx);
     dialogs::show(app, ctx);
     image_preview::show(app, ctx);
+    pdf_viewer::show(app, ctx);
     image_preview::show_sticker(app, ctx);
     call::show(app, ctx);
     image_editor::show(app, ctx);
@@ -140,7 +144,7 @@ fn list_pane_only(app: &App) -> bool {
     match app.page {
         Page::Chats => app.current_chat().is_none(),
         Page::Calls => app.current_chat().is_none() || !app.call_picked(),
-        Page::Settings | Page::Wallpaper => false,
+        Page::Files | Page::Settings | Page::Wallpaper => false,
     }
 }
 
@@ -161,9 +165,14 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
     // conversation header's Back returns to the list, and the rail beside
     // it. The info panel takes a column of its own, and when the list leaves
     // too little room for it and the conversation, the list and the rail
-    // step aside while the panel is open. The Calls tab's history needs the
-    // full list pane: only the chats collapse into the rail's avatars.
-    let full_list = app.sidebar_mode() == SidebarDisplayMode::Expanded || app.page == Page::Calls;
+    // step aside while the panel is open. Calls, Settings, and Files always
+    // show their left category/history pane beside their main view, matching
+    // Official WhatsApp Desktop.
+    let full_list = app.sidebar_mode() == SidebarDisplayMode::Expanded
+        || matches!(
+            app.page,
+            Page::Calls | Page::Settings | Page::Wallpaper | Page::Files
+        );
     let mut list_width = chats::compact_width(ui.ctx());
     if full_list {
         list_width += app.settings.sidebar_width;
@@ -176,7 +185,11 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
     if !narrow(ui.ctx()) && !crowded {
         rail::show(app, ui, !full_list);
         if full_list {
-            chats::show(app, ui);
+            match app.page {
+                Page::Settings | Page::Wallpaper => settings::sidebar(app, ui),
+                Page::Files => files::sidebar(app, ui),
+                _ => chats::show(app, ui),
+            }
         }
     }
     let search_overlay = pane::show(app, ui);
@@ -185,7 +198,7 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
         .frame(central_frame(app))
         .show(ui, |ui| {
             // The top of every page drags the window, beneath its own
-            // widgets: the empty pane, Settings, and the Calls tab's start.
+            // widgets: the empty pane, Settings, Files, and the Calls tab's start.
             let top = ui.max_rect();
             caption_drag(
                 ui,
@@ -193,6 +206,7 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
             );
             match app.page {
                 Page::Settings => settings::show(app, ui),
+                Page::Files => files::show(app, ui),
                 Page::Chats => conversation::show(app, ui),
                 // The open chat stays beside the call history.
                 Page::Calls if app.current_chat().is_some() => conversation::show(app, ui),

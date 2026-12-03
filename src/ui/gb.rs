@@ -45,9 +45,10 @@ fn gb_switch(
 fn privacy_section(app: &App) -> Section {
     let locale = app.locale;
     let palette = app.palette;
-    let mut s = Section::new(Text::from(
-        gettext(locale, "GB — Privacy & discretion").into_owned(),
-    ));
+    let mut s = Section::with_tab(
+        crate::model::SettingsTab::Privacy,
+        Text::from(gettext(locale, "Enhanced privacy & discretion").into_owned()),
+    );
 
     // #4 Modo fantasma (master switch)
     s.row(
@@ -483,9 +484,10 @@ fn privacy_section(app: &App) -> Section {
 fn productivity_section(app: &App) -> Section {
     let locale = app.locale;
     let palette = app.palette;
-    let mut s = Section::new(Text::from(
-        gettext(locale, "GB — Messaging & productivity").into_owned(),
-    ));
+    let mut s = Section::with_tab(
+        crate::model::SettingsTab::PlusTools,
+        Text::from(gettext(locale, "Messaging & productivity").into_owned()),
+    );
 
     // #13 Mensagem rápida para número não salvo
     s.block(
@@ -1099,9 +1101,10 @@ fn productivity_section(app: &App) -> Section {
 fn media_status_section(app: &App) -> Section {
     let locale = app.locale;
     let palette = app.palette;
-    let mut s = Section::new(Text::from(
-        gettext(locale, "GB — Media, audio & status").into_owned(),
-    ));
+    let mut s = Section::with_tab(
+        crate::model::SettingsTab::StorageFiles,
+        Text::from(gettext(locale, "Media, downloads & status").into_owned()),
+    );
 
     // #21 Visualizador + download de status com um clique
     let status_count = app.gb.statuses.len();
@@ -1454,9 +1457,10 @@ fn media_status_section(app: &App) -> Section {
 fn interface_section(app: &App) -> Section {
     let locale = app.locale;
     let palette = app.palette;
-    let mut s = Section::new(Text::from(
-        gettext(locale, "GB — Interface & organization").into_owned(),
-    ));
+    let mut s = Section::with_tab(
+        crate::model::SettingsTab::PlusTools,
+        Text::from(gettext(locale, "Interface & organization").into_owned()),
+    );
 
     // #26 Abas separadas no topo (Conversas, Não lidas, Grupos, Favoritos)
     s.row(

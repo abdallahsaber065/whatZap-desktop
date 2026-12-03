@@ -5,7 +5,7 @@
 //! avatars fill the rail between the two, so every chat is still one click
 //! away. Beside the list they would only repeat it.
 
-use egui::{Frame, Margin, Rect, Sense, Vec2, vec2};
+use egui::{Frame, Margin, Rect, Sense, Stroke, Vec2, vec2};
 
 use crate::app::App;
 use crate::i18n::gettext;
@@ -64,6 +64,8 @@ pub fn lights_overhang(ctx: &egui::Context) -> f32 {
 pub enum Destination {
     Chats,
     Calls,
+    Status,
+    Files,
     Starred,
     Archived,
     Locked,
@@ -77,6 +79,8 @@ impl Destination {
         match self {
             Self::Chats => chats && !app.show_archived && !app.locked_folder_open(),
             Self::Calls => app.page == Page::Calls,
+            Self::Status => matches!(app.dialog, Some(crate::model::Dialog::GbStatuses)),
+            Self::Files => app.page == Page::Files,
             Self::Starred => app.page == Page::Chats && app.show_starred,
             Self::Archived => chats && app.show_archived,
             Self::Locked => chats && app.locked_folder_open(),
@@ -119,6 +123,14 @@ impl Destination {
             Self::Calls => {
                 if app.page != Page::Calls {
                     actions.push(Action::Open(Page::Calls));
+                }
+            }
+            Self::Status => {
+                actions.push(Action::ShowDialog(crate::model::Dialog::GbStatuses));
+            }
+            Self::Files => {
+                if app.page != Page::Files {
+                    actions.push(Action::Open(Page::Files));
                 }
             }
             Self::Starred => {
@@ -194,15 +206,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
         .collect();
         let show_downloads =
             !app.gb.active_downloads.is_empty() || app.settings.gb.download_rules.paused;
-        const GB_ICON: f32 = 18.0;
-        let gb_button_height = GB_ICON + theme::ICON_BUTTON_PAD;
-        let gb_buttons = 5 + usize::from(show_downloads);
-        let foot = bottom.len() as f32 * (PLATE + GAP)
-            + gb_buttons as f32 * (gb_button_height + GAP)
+        let plus_slots = 1 + usize::from(show_downloads);
+        let foot = (bottom.len() + plus_slots) as f32 * (PLATE + GAP)
             + GAP
             + AVATAR
             + GAP;
-        let minimum = 2.0 * CELL
+        let minimum = 4.0 * CELL
             + foot
             + if hidden {
                 CELL + GAP + MIN_AVATARS
@@ -219,11 +228,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
                 // the content keeps its minimum height and scrolls instead
                 // of leaving the bottom buttons beyond the window.
                 ui.set_height(height);
-                for destination in [Destination::Chats, Destination::Calls] {
+                for destination in [
+                    Destination::Chats,
+                    Destination::Calls,
+                    Destination::Status,
+                    Destination::Files,
+                ] {
                     destination_button(app, ui, &palette, destination, CELL);
                 }
                 if hidden {
-                    // A cell of its own under Calls: nothing above it moves
+                    // A cell of its own under Files: nothing above it moves
                     // when the list comes and goes.
                     show_list_button(app, ui, &palette);
                     ui.add_space(GAP / 2.0);
@@ -245,126 +259,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
                 }
                 let rest = (ui.available_height() - foot).max(0.0);
                 ui.add_space(rest);
-                // Quick GB controls: Sticker Maker, Status viewer, Ghost Mode, Privacy Blur.
-                ui.add_space(GAP);
-                ui.vertical_centered(|ui| {
-                    let maker_open = matches!(app.dialog, Some(crate::model::Dialog::StickerMaker));
-                    let maker_color = if maker_open {
-                        palette.accent
-                    } else {
-                        palette.secondary
-                    };
-                    if theme::icon_button(
-                        ui,
-                        Icon::Sticker,
-                        18.0,
-                        maker_color,
-                        palette.text,
-                        &gettext(app.locale, "Create sticker (static, animated, or video)"),
-                    )
-                    .clicked()
-                    {
-                        app.actions.push(Action::OpenStickerMaker);
-                    }
+
+                if show_downloads {
                     ui.add_space(GAP);
-                    let status_tip = if app.gb.statuses.is_empty() {
-                        gettext(app.locale, "Captured statuses").into_owned()
-                    } else {
-                        gettext(app.locale, "Captured statuses ({count})")
-                            .replace("{count}", &app.gb.statuses.len().to_string())
-                    };
-                    let status_color = if app.gb.statuses.iter().any(|s| !s.viewed) {
-                        palette.accent
-                    } else {
-                        palette.secondary
-                    };
-                    if theme::icon_button(
-                        ui,
-                        Icon::CircleCheck,
-                        18.0,
-                        status_color,
-                        palette.text,
-                        &status_tip,
-                    )
-                    .clicked()
-                    {
-                        app.actions
-                            .push(Action::ShowDialog(crate::model::Dialog::GbStatuses));
-                    }
-                    ui.add_space(GAP);
-                    let ghost_on = app.settings.gb.ghost_mode;
-                    let ghost_color = if ghost_on {
-                        palette.accent
-                    } else {
-                        palette.secondary
-                    };
-                    let ghost_tip = if ghost_on {
-                        gettext(app.locale, "Ghost mode active (click to disable)")
-                    } else {
-                        gettext(app.locale, "Enable Ghost mode")
-                    };
-                    if theme::icon_button(
-                        ui,
-                        Icon::ShieldOff,
-                        18.0,
-                        ghost_color,
-                        palette.text,
-                        &ghost_tip,
-                    )
-                    .clicked()
-                    {
-                        app.actions.push(Action::GbToggleGhostMode);
-                    }
-                    ui.add_space(GAP);
-                    let blur_on = app.settings.gb.privacy_blur_mode;
-                    let blur_color = if blur_on {
-                        palette.accent
-                    } else {
-                        palette.secondary
-                    };
-                    let blur_tip = if blur_on {
-                        gettext(app.locale, "Privacy mode active (Ctrl+Shift+B)")
-                    } else {
-                        gettext(app.locale, "Enable screen privacy mode (Ctrl+Shift+B)")
-                    };
-                    if theme::icon_button(
-                        ui,
-                        Icon::EyeOff,
-                        18.0,
-                        blur_color,
-                        palette.text,
-                        &blur_tip,
-                    )
-                    .clicked()
-                    {
-                        app.actions.push(Action::GbTogglePrivacyBlur);
-                    }
-                    ui.add_space(GAP);
-                    let dnd_on = app.settings.gb.dnd_mode;
-                    let dnd_color = if dnd_on {
-                        palette.accent
-                    } else {
-                        palette.secondary
-                    };
-                    let dnd_tip = if dnd_on {
-                        gettext(app.locale, "Do Not Disturb active (click to disable)")
-                    } else {
-                        gettext(app.locale, "Enable Do Not Disturb")
-                    };
-                    if theme::icon_button(
-                        ui,
-                        Icon::BellOff,
-                        18.0,
-                        dnd_color,
-                        palette.text,
-                        &dnd_tip,
-                    )
-                    .clicked()
-                    {
-                        app.actions.push(Action::GbToggleDnd);
-                    }
-                    if show_downloads {
-                        ui.add_space(GAP);
+                    ui.vertical_centered(|ui| {
                         let dl_paused = app.settings.gb.download_rules.paused;
                         let dl_tip = if dl_paused {
                             gettext(app.locale, "Downloads paused").into_owned()
@@ -385,8 +283,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
                             app.actions
                                 .push(Action::ShowDialog(crate::model::Dialog::GbDownloads));
                         }
-                    }
-                });
+                    });
+                }
+
+                // Clean single Plus Quick Tools popover (replaces 4-5 stacked rail buttons).
+                ui.add_space(GAP);
+                plus_quick_menu_button(app, ui, &palette);
+
                 for destination in bottom {
                     ui.add_space(GAP);
                     destination_button(app, ui, &palette, destination, PLATE);
@@ -429,6 +332,98 @@ fn show_list_button(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
     );
 }
 
+/// Single compact rail button that opens a clean popover containing the
+/// ZapFast Plus quick toggles (Ghost Mode, Privacy Blur, DND, Sticker Maker,
+/// and Plus Settings) without crowding the navigation rail.
+fn plus_quick_menu_button(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
+    let any_active = app.settings.gb.ghost_mode
+        || app.settings.gb.privacy_blur_mode
+        || app.settings.gb.dnd_mode;
+    let (cell, _) = ui.allocate_exact_size(vec2(ui.available_width(), PLATE), Sense::hover());
+    let plate = Rect::from_center_size(cell.center(), Vec2::splat(PLATE));
+    let id = egui::Id::unique("rail-plus-tools-btn");
+    let response = ui
+        .interact(plate, id, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if ui.is_rect_visible(plate) {
+        if response.hovered() {
+            widgets::highlight_card(ui, palette, plate, palette.surface_hover);
+        }
+        let tint = if any_active {
+            palette.accent
+        } else if response.hovered() {
+            palette.text
+        } else {
+            palette.secondary
+        };
+        theme::paint_icon(ui, Icon::Shield, plate, 19.0, tint);
+        if any_active {
+            ui.painter().circle_filled(
+                plate.right_top() + vec2(-6.0, 6.0),
+                3.5,
+                palette.accent,
+            );
+        }
+    }
+    let response = response.on_hover_text("Plus privacy & tools");
+    let popup_id = egui::Id::unique("rail-plus-tools-popup");
+    if response.clicked() {
+        egui::Popup::toggle_id(ui.ctx(), popup_id);
+    }
+    egui::Popup::from_response(&response)
+        .id(popup_id)
+        .align(egui::RectAlign::RIGHT_END)
+        .frame(
+            Frame::new()
+                .fill(palette.overlay)
+                .stroke(Stroke::new(1.0, palette.outline))
+                .corner_radius(egui::CornerRadius::same(10))
+                .inner_margin(Margin::same(6)),
+        )
+        .show(|ui| {
+            ui.set_min_width(220.0);
+            let ghost_label = if app.settings.gb.ghost_mode {
+                "Ghost mode: On"
+            } else {
+                "Ghost mode: Off"
+            };
+            if widgets::menu_item(ui, palette, Some(Icon::ShieldOff), ghost_label) {
+                app.actions.push(Action::GbToggleGhostMode);
+                ui.close();
+            }
+            let blur_label = if app.settings.gb.privacy_blur_mode {
+                "Privacy blur: On (Ctrl+Shift+B)"
+            } else {
+                "Privacy blur: Off (Ctrl+Shift+B)"
+            };
+            if widgets::menu_item(ui, palette, Some(Icon::EyeOff), blur_label) {
+                app.actions.push(Action::GbTogglePrivacyBlur);
+                ui.close();
+            }
+            let dnd_label = if app.settings.gb.dnd_mode {
+                "Do Not Disturb: On"
+            } else {
+                "Do Not Disturb: Off"
+            };
+            if widgets::menu_item(ui, palette, Some(Icon::BellOff), dnd_label) {
+                app.actions.push(Action::GbToggleDnd);
+                ui.close();
+            }
+            ui.separator();
+            if widgets::menu_item(ui, palette, Some(Icon::Sticker), "Sticker maker") {
+                app.actions.push(Action::OpenStickerMaker);
+                ui.close();
+            }
+            if widgets::menu_item(ui, palette, Some(Icon::Settings), "All Plus settings…") {
+                app.actions.push(Action::SelectSettingsTab(
+                    crate::model::SettingsTab::PlusTools,
+                ));
+                app.actions.push(Action::Open(Page::Settings));
+                ui.close();
+            }
+        });
+}
+
 /// One destination: its icon on a rounded plate, lit as the selected chat
 /// row is while the window shows it, with its name and shortcut in the
 /// tooltip, in a cell `height` points tall.
@@ -441,16 +436,20 @@ fn destination_button(
 ) {
     let lit = destination.lit(app);
     let mut badge = 0;
+    let mut dot = false;
     let (icon, stop, label) = match destination {
-        Destination::Chats => (
-            Icon::MessageCircle,
-            Stop::Chats,
-            format!(
-                "{} ({})",
-                gettext(app.locale, "Chats"),
-                super::keys::label("Ctrl+Shift+1")
-            ),
-        ),
+        Destination::Chats => {
+            badge = app.unread_chats(crate::model::ChatFilter::Unread) as u32;
+            (
+                Icon::MessageCircle,
+                Stop::Chats,
+                format!(
+                    "{} ({})",
+                    gettext(app.locale, "Chats"),
+                    super::keys::label("Ctrl+Shift+1")
+                ),
+            )
+        }
         Destination::Calls => (
             Icon::Phone,
             Stop::Calls,
@@ -459,6 +458,24 @@ fn destination_button(
                 gettext(app.locale, "Calls"),
                 super::keys::label("Ctrl+Shift+2")
             ),
+        ),
+        Destination::Status => {
+            dot = app.gb.statuses.iter().any(|s| !s.viewed);
+            let label = if app.gb.statuses.is_empty() {
+                gettext(app.locale, "Status").into_owned()
+            } else {
+                format!(
+                    "{} ({})",
+                    gettext(app.locale, "Status"),
+                    app.gb.statuses.len()
+                )
+            };
+            (Icon::CircleCheck, Stop::Status, label)
+        }
+        Destination::Files => (
+            Icon::FileText,
+            Stop::Files,
+            "Files & PDFs".to_owned(),
         ),
         Destination::Starred => (
             Icon::Star,
@@ -532,6 +549,12 @@ fn destination_button(
                 badge,
                 false,
                 false,
+            );
+        } else if dot {
+            ui.painter().circle_filled(
+                plate.right_top() + vec2(-5.0, 6.0),
+                4.0,
+                palette.accent,
             );
         }
     }

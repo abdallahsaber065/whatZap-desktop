@@ -2164,8 +2164,148 @@ pub enum Page {
     Chats,
     /// Every call of the account, newest first.
     Calls,
+    /// Global Files & PDFs overview across all non-locked chats.
+    Files,
     Settings,
     Wallpaper,
+}
+
+/// Official WhatsApp Desktop style Settings category tabs (shown in place of
+/// the chat list when Settings is open).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SettingsTab {
+    #[default]
+    General,
+    Account,
+    Privacy,
+    Chats,
+    Notifications,
+    StorageFiles,
+    Shortcuts,
+    PlusTools,
+    About,
+}
+
+impl SettingsTab {
+    pub const ALL: [Self; 9] = [
+        Self::General,
+        Self::Account,
+        Self::Privacy,
+        Self::Chats,
+        Self::Notifications,
+        Self::StorageFiles,
+        Self::Shortcuts,
+        Self::PlusTools,
+        Self::About,
+    ];
+
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Account => "Account",
+            Self::Privacy => "Privacy",
+            Self::Chats => "Chats",
+            Self::Notifications => "Notifications",
+            Self::StorageFiles => "Storage & files",
+            Self::Shortcuts => "Keyboard shortcuts",
+            Self::PlusTools => "Plus tools",
+            Self::About => "Help & about",
+        }
+    }
+
+    pub const fn subtitle(self) -> &'static str {
+        match self {
+            Self::General => "Startup, language, zoom, updates",
+            Self::Account => "Linked accounts, backup & security",
+            Self::Privacy => "Receipts, ghost mode, lock, call blocker",
+            Self::Chats => "Theme, wallpaper, font, media rules",
+            Self::Notifications => "Alerts, sounds, privacy previews",
+            Self::StorageFiles => "Downloads, PDF viewer, FFmpeg, cache",
+            Self::Shortcuts => "Navigation and message hotkeys",
+            Self::PlusTools => "Auto-reply, schedule, status, translate",
+            Self::About => "Version, signed releases, diagnostics",
+        }
+    }
+}
+
+/// Category filter for the global Files Overview page (`Page::Files`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum FilesFilter {
+    #[default]
+    All,
+    Pdf,
+    Documents,
+    Spreadsheets,
+    Presentations,
+    Archives,
+    CodeText,
+    Downloaded,
+}
+
+impl FilesFilter {
+    pub const ALL: [Self; 8] = [
+        Self::All,
+        Self::Pdf,
+        Self::Documents,
+        Self::Spreadsheets,
+        Self::Presentations,
+        Self::Archives,
+        Self::CodeText,
+        Self::Downloaded,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::All => "All files",
+            Self::Pdf => "PDF documents",
+            Self::Documents => "Documents",
+            Self::Spreadsheets => "Spreadsheets",
+            Self::Presentations => "Presentations",
+            Self::Archives => "Archives",
+            Self::CodeText => "Code & text",
+            Self::Downloaded => "Downloaded on PC",
+        }
+    }
+}
+
+/// Sort order for the Files Overview page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FilesSort {
+    #[default]
+    Newest,
+    Oldest,
+    Largest,
+    NameAsc,
+}
+
+impl FilesSort {
+    pub const ALL: [Self; 4] = [Self::Newest, Self::Oldest, Self::Largest, Self::NameAsc];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Newest => "Newest first",
+            Self::Oldest => "Oldest first",
+            Self::Largest => "Largest first",
+            Self::NameAsc => "Name (A–Z)",
+        }
+    }
+}
+
+/// One shared document row returned across all non-locked chats for `Page::Files`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SharedFileRow {
+    pub chat: ChatId,
+    pub chat_name: String,
+    pub message_id: String,
+    pub sender: String,
+    pub from_me: bool,
+    pub timestamp: i64,
+    pub file_name: String,
+    pub mime: String,
+    pub size: u64,
+    pub pages: Option<u32>,
+    pub path: Option<PathBuf>,
+    pub thumbnail: Option<Vec<u8>>,
 }
 
 /// Which side of a call this account was on.
@@ -3246,6 +3386,24 @@ pub enum Action {
     /// Shows a downloaded sticker large, with a favorite toggle.
     PreviewSticker(PathBuf),
     CloseStickerPreview,
+    /// Opens a downloaded PDF, text/code file, or ZIP archive inside ZapFast's
+    /// built-in document viewer modal.
+    OpenDocument {
+        path: PathBuf,
+        file_name: String,
+        chat: ChatId,
+        message: String,
+        sender: String,
+        timestamp: i64,
+    },
+    /// Closes the built-in document/PDF viewer modal.
+    CloseDocumentViewer,
+    /// Prints a local document (PDF/file) via the OS print handler.
+    PrintFile(PathBuf),
+    /// Switches the active Settings tab in the 2-pane Settings layout.
+    SelectSettingsTab(SettingsTab),
+    /// Refreshes the global cross-chat Files Overview list from the archive.
+    RefreshAllFiles,
     OpenFile(PathBuf),
     /// Opens ZapFast's log, or shows it in its folder when no application
     /// takes it, and says so when neither works.

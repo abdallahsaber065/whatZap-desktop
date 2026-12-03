@@ -108,13 +108,20 @@ enum Control {
 
 /// A titled card of settings, drawn only when the search leaves a row in it.
 pub(super) struct Section {
+    tab: crate::model::SettingsTab,
     title: Text,
     entries: Vec<(Row, Control)>,
 }
 
 impl Section {
+    #[cfg(test)]
     pub(super) fn new(title: Text) -> Self {
+        Self::with_tab(crate::model::SettingsTab::PlusTools, title)
+    }
+
+    pub(super) fn with_tab(tab: crate::model::SettingsTab, title: Text) -> Self {
         Self {
+            tab,
             title,
             entries: Vec::new(),
         }
@@ -215,13 +222,218 @@ impl Section {
     }
 }
 
+/// Official WhatsApp Desktop style Settings navigation sidebar, shown in place
+/// of the chat list whenever Settings or Wallpaper is open.
+pub fn sidebar(app: &mut App, ui: &mut egui::Ui) {
+    use crate::model::SettingsTab;
+    let palette = app.palette;
+    let locale = app.locale;
+    let panel = egui::Panel::left("settings-sidebar")
+        .resizable(true)
+        .default_size(app.settings.sidebar_width)
+        .size_range(260.0..=520.0)
+        .show_separator_line(false)
+        .frame(
+            Frame::new()
+                .fill(palette.sidebar())
+                .inner_margin(Margin::ZERO),
+        );
+    let response = panel.show(ui, |ui| {
+        Frame::new()
+            .inner_margin(Margin {
+                left: 14,
+                right: 14,
+                top: 12,
+                bottom: 12,
+            })
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if theme::icon_button(
+                        ui,
+                        Icon::ArrowLeft,
+                        18.0,
+                        palette.secondary,
+                        palette.text,
+                        "Back to chats (Esc)",
+                    )
+                    .clicked()
+                    {
+                        app.actions.push(Action::Open(Page::Chats));
+                    }
+                    theme::text(
+                        ui,
+                        crate::i18n::gettext(locale, "Settings"),
+                        theme::bold(20.0),
+                        palette.text,
+                    );
+                });
+                ui.add_space(10.0);
+                search(app, ui);
+                ui.add_space(12.0);
+
+                // Compact profile summary card (like official WhatsApp Settings top card).
+                let my_phone = app
+                    .me
+                    .as_deref()
+                    .map(|jid| jid.split('@').next().unwrap_or(jid));
+                let my_name = app
+                    .me_name
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .or(my_phone)
+                    .unwrap_or("WhatsApp Account")
+                    .to_owned();
+                let my_sub = my_phone
+                    .filter(|p| *p != my_name.as_str())
+                    .unwrap_or("Linked personal account")
+                    .to_owned();
+                let profile_resp = Frame::new()
+                    .fill(palette.surface)
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Margin::symmetric(10, 10))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            super::accounts::avatar_button(app, ui, 38.0);
+                            ui.add_space(6.0);
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 1.0;
+                                let w = (ui.available_width() - 6.0).max(80.0);
+                                widgets::line(ui, &my_name, theme::semibold(14.0), palette.text, w, 1)
+                                    .paint_in(ui, palette.text);
+                                widgets::line(
+                                    ui,
+                                    &my_sub,
+                                    theme::regular(12.0),
+                                    palette.secondary,
+                                    w,
+                                    1,
+                                )
+                                .paint_in(ui, palette.secondary);
+                            });
+                        });
+                    })
+                    .response;
+                if profile_resp.clicked() {
+                    app.actions.push(Action::SelectSettingsTab(SettingsTab::Account));
+                }
+
+                ui.add_space(10.0);
+
+                egui::ScrollArea::vertical()
+                    .id_salt("settings-tabs-list")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        let searching = !app.settings_search.trim().is_empty();
+                        for tab in SettingsTab::ALL {
+                            let selected = !searching && app.settings_tab == tab;
+                            let icon = tab_icon(tab);
+                            let (rect, resp) = ui.allocate_exact_size(
+                                vec2(ui.available_width(), 48.0),
+                                Sense::click(),
+                            );
+                            if ui.is_rect_visible(rect) {
+                                if selected {
+                                    ui.painter().rect_filled(
+                                        rect,
+                                        CornerRadius::same(8),
+                                        palette.surface_active,
+                                    );
+                                } else if resp.hovered() {
+                                    ui.painter().rect_filled(
+                                        rect,
+                                        CornerRadius::same(8),
+                                        palette.surface_hover,
+                                    );
+                                }
+                                let icon_rect = Rect::from_center_size(
+                                    pos2(rect.left() + 22.0, rect.center().y),
+                                    Vec2::splat(20.0),
+                                );
+                                theme::paint_icon(
+                                    ui,
+                                    icon,
+                                    icon_rect,
+                                    18.0,
+                                    if selected {
+                                        palette.accent
+                                    } else {
+                                        palette.secondary
+                                    },
+                                );
+                                let text_left = rect.left() + 44.0;
+                                let text_w = (rect.right() - text_left - 10.0).max(40.0);
+                                let title = widgets::line(
+                                    ui,
+                                    crate::i18n::gettext(locale, tab.title()).as_ref(),
+                                    if selected {
+                                        theme::semibold(13.5)
+                                    } else {
+                                        theme::medium(13.5)
+                                    },
+                                    palette.text,
+                                    text_w,
+                                    1,
+                                );
+                                title.paint(ui, pos2(text_left, rect.top() + 8.0), palette.text);
+                                let sub = widgets::line(
+                                    ui,
+                                    tab.subtitle(),
+                                    theme::regular(11.5),
+                                    palette.dim,
+                                    text_w,
+                                    1,
+                                );
+                                sub.paint(ui, pos2(text_left, rect.top() + 26.0), palette.dim);
+                            }
+                            if resp
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                if app.page == Page::Wallpaper {
+                                    app.actions.push(Action::Open(Page::Settings));
+                                }
+                                if !app.settings_search.is_empty() {
+                                    app.actions.push(Action::SearchSettings(String::new()));
+                                }
+                                app.actions.push(Action::SelectSettingsTab(tab));
+                            }
+                        }
+                    });
+            });
+    });
+    let width = response.response.rect.width();
+    if (width - app.settings.sidebar_width).abs() > 1.0 {
+        app.settings.sidebar_width = width;
+        app.actions.push(Action::SettingsChanged);
+    }
+    widgets::paint_edge_beside(ui, &palette, response.response.rect);
+}
+
+fn tab_icon(tab: crate::model::SettingsTab) -> Icon {
+    use crate::model::SettingsTab;
+    match tab {
+        SettingsTab::General => Icon::Settings,
+        SettingsTab::Account => Icon::User,
+        SettingsTab::Privacy => Icon::Lock,
+        SettingsTab::Chats => Icon::MessageCircle,
+        SettingsTab::Notifications => Icon::Bell,
+        SettingsTab::StorageFiles => Icon::FileText,
+        SettingsTab::Shortcuts => Icon::Keyboard,
+        SettingsTab::PlusTools => Icon::Shield,
+        SettingsTab::About => Icon::Info,
+    }
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    use crate::model::SettingsTab;
     super::banner(app, ui);
     let palette = app.palette;
     let locale = app.locale;
+    let is_narrow = super::narrow(ui.ctx());
     // The caption buttons ZapFast draws, beside the column's title row when
     // it reaches the top-right corner, or above it when the window is narrow.
-    // Measured where the row stands unscrolled, so scrolling moves it away.
     let page = ui.max_rect();
     let column_width = (page.width() - 2.0 * SIDE_MARGIN).clamp(0.0, COLUMN_WIDTH);
     let room = super::caption_room(
@@ -236,11 +448,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         TITLE_MIN_CONTENT,
     );
     egui::ScrollArea::vertical()
-        .id_salt("settings")
+        .id_salt(("settings", app.settings_tab))
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            // The column keeps a readable width and sits in the middle of a
-            // wide window instead of leaving the space on its right empty.
             let full = ui.available_width();
             let width = (full - 2.0 * SIDE_MARGIN).clamp(0.0, COLUMN_WIDTH);
             let column = Rect::from_min_size(
@@ -256,33 +466,78 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 |ui| {
                     ui.set_width(width);
                     ui.add_space(room.top);
+                    let filter = Filter::new(&app.settings_search);
                     ui.horizontal(|ui| {
                         ui.add_space(room.left);
-                        if theme::icon_button(
-                            ui,
-                            Icon::ArrowLeft,
-                            20.0,
-                            palette.secondary,
-                            palette.text,
-                            "Back (Esc)",
-                        )
-                        .clicked()
+                        if is_narrow
+                            && theme::icon_button(
+                                ui,
+                                Icon::ArrowLeft,
+                                20.0,
+                                palette.secondary,
+                                palette.text,
+                                "Back (Esc)",
+                            )
+                            .clicked()
                         {
                             app.actions.push(Action::Open(Page::Chats));
                         }
+                        if filter.is_empty() {
+                            theme::icon(ui, tab_icon(app.settings_tab), 22.0, palette.accent);
+                            ui.add_space(4.0);
+                            theme::text(
+                                ui,
+                                crate::i18n::gettext(locale, app.settings_tab.title()),
+                                theme::bold(22.0),
+                                palette.text,
+                            );
+                        } else {
+                            theme::text(
+                                ui,
+                                format!("Search results for “{}”", app.settings_search.trim()),
+                                theme::bold(20.0),
+                                palette.text,
+                            );
+                        }
+                    });
+                    if filter.is_empty() {
+                        ui.add_space(2.0);
                         theme::text(
                             ui,
-                            crate::i18n::gettext(locale, "Settings"),
-                            theme::bold(24.0),
-                            palette.text,
+                            app.settings_tab.subtitle(),
+                            theme::regular(13.0),
+                            palette.secondary,
                         );
-                    });
-                    ui.add_space(14.0);
-                    search(app, ui);
-                    ui.add_space(6.0);
-                    let filter = Filter::new(&app.settings_search);
+                    }
+                    if is_narrow {
+                        ui.add_space(10.0);
+                        search(app, ui);
+                        ui.add_space(8.0);
+                        widgets::chip_scroll_row(ui, "narrow-settings-tabs", |ui| {
+                            ui.horizontal(|ui| {
+                                for tab in SettingsTab::ALL {
+                                    if widgets::chip_button(
+                                        ui,
+                                        &palette,
+                                        tab.title(),
+                                        filter.is_empty() && app.settings_tab == tab,
+                                    )
+                                    .clicked()
+                                    {
+                                        app.actions.push(Action::SelectSettingsTab(tab));
+                                    }
+                                }
+                            });
+                        });
+                    }
+                    ui.add_space(12.0);
+
+                    let active_tab = app.settings_tab;
                     let mut found = false;
                     for section in sections(app) {
+                        if filter.is_empty() && section.tab != active_tab {
+                            continue;
+                        }
                         found |= section.show(ui, app, &filter);
                     }
                     if !found {
@@ -343,7 +598,10 @@ fn sections(app: &App) -> Vec<Section> {
     let locale = app.locale;
     let palette = app.palette;
 
-    let mut appearance = Section::new(translated(locale, "Appearance"));
+    let mut appearance = Section::with_tab(
+        crate::model::SettingsTab::Chats,
+        translated(locale, "Appearance"),
+    );
     let status = app
         .custom_themes
         .status(app.settings.custom_theme.as_deref());
@@ -429,7 +687,10 @@ fn sections(app: &App) -> Vec<Section> {
         );
     }
 
-    let mut chats = Section::new(translated(locale, "Chats"));
+    let mut chats = Section::with_tab(
+        crate::model::SettingsTab::Chats,
+        translated(locale, "Chats"),
+    );
     chats.toggle(
         translated(locale, "Enter sends"),
         keyed(translated(locale, "When off, Ctrl+Enter sends.")),
@@ -725,7 +986,10 @@ fn sections(app: &App) -> Vec<Section> {
         },
     );
 
-    let mut notifications = Section::new(translated(locale, "Notifications"));
+    let mut notifications = Section::with_tab(
+        crate::model::SettingsTab::Notifications,
+        translated(locale, "Notifications"),
+    );
     notifications.account_toggle(
         translated(locale, "Desktop notifications"),
         translated(
@@ -783,7 +1047,10 @@ fn sections(app: &App) -> Vec<Section> {
         notifications.row(title, description, |ui, app| sound_control(ui, app, true));
     }
 
-    let mut privacy = Section::new(translated(locale, "Privacy"));
+    let mut privacy = Section::with_tab(
+        crate::model::SettingsTab::Privacy,
+        translated(locale, "Privacy"),
+    );
     let receipts_note = if app.account_receipts_off {
         translated(locale, "Off for your account, so only groups get them.")
     } else {
@@ -876,7 +1143,10 @@ fn sections(app: &App) -> Vec<Section> {
         });
     }
 
-    let mut system = Section::new(translated(locale, "System"));
+    let mut system = Section::with_tab(
+        crate::model::SettingsTab::General,
+        translated(locale, "General"),
+    );
     // A closed Mac app stays in the Dock, which brings its window back, so
     // on macOS the same setting decides only the menu-bar item.
     if cfg!(target_os = "macos") {
@@ -1001,7 +1271,10 @@ fn sections(app: &App) -> Vec<Section> {
         },
     );
 
-    let mut account_section = Section::new(translated(locale, "Account"));
+    let mut account_section = Section::with_tab(
+        crate::model::SettingsTab::Account,
+        translated(locale, "Account"),
+    );
     account_section.block(
         vec![
             translated(locale, "Your name"),
@@ -1017,7 +1290,10 @@ fn sections(app: &App) -> Vec<Section> {
         |ui, app| account(app, ui),
     );
 
-    let mut files = Section::new(translated(locale, "Files"));
+    let mut files = Section::with_tab(
+        crate::model::SettingsTab::StorageFiles,
+        translated(locale, "Storage & files"),
+    );
     // The account on screen: each number keeps its own archive and media.
     let state = app.account().dirs.state.clone();
     let open_folder = crate::i18n::gettext(locale, "Open folder");
@@ -1105,7 +1381,10 @@ fn sections(app: &App) -> Vec<Section> {
         },
     );
 
-    let mut about_section = Section::new(translated(locale, "About"));
+    let mut about_section = Section::with_tab(
+        crate::model::SettingsTab::About,
+        translated(locale, "About"),
+    );
     about_section.block(
         vec![
             "ZapFast".into(),
@@ -1118,18 +1397,98 @@ fn sections(app: &App) -> Vec<Section> {
         |ui, app| about(app, ui),
     );
 
+    let mut shortcuts_section = Section::with_tab(
+        crate::model::SettingsTab::Shortcuts,
+        translated(locale, "Keyboard shortcuts"),
+    );
+    shortcuts_section.block(
+        vec![
+            "shortcuts".into(),
+            "hotkeys".into(),
+            "PDF".into(),
+            "search".into(),
+            "zoom".into(),
+        ],
+        |ui, app| draw_shortcuts_table(app, ui),
+    );
+
     let mut all = vec![
+        system,
+        account_section,
+        privacy,
         appearance,
         chats,
         notifications,
-        privacy,
-        system,
-        account_section,
         files,
+        shortcuts_section,
     ];
     super::gb::append_sections(app, &mut all);
     all.push(about_section);
     all
+}
+
+fn draw_shortcuts_table(app: &App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    let groups: &[(&str, &[(&str, &str)])] = &[
+        (
+            "Navigation",
+            &[
+                ("Open Chats", "Ctrl+Shift+1"),
+                ("Open Calls", "Ctrl+Shift+2"),
+                ("Open / Close Settings", "Ctrl+,"),
+                ("Toggle chat list", "Ctrl+B"),
+                ("New chat", "Ctrl+N"),
+                ("Search chats / settings", "Ctrl+F"),
+                ("Close dialog / viewer", "Esc"),
+            ],
+        ),
+        (
+            "Privacy & Display",
+            &[
+                ("Toggle privacy screen blur", "Ctrl+Shift+B"),
+                ("Zoom in / out / reset", "Ctrl++ / Ctrl+- / Ctrl+0"),
+            ],
+        ),
+        (
+            "Built-In PDF Viewer",
+            &[
+                ("Previous / Next page", "PageUp / PageDown or ← / →"),
+                ("First / Last page", "Home / End"),
+                ("Find text in PDF", "Ctrl+F"),
+                ("Zoom in / out / fit width", "Ctrl++ / Ctrl+- / Ctrl+0"),
+                ("Rotate clockwise / CCW", "R / Shift+R"),
+                ("Print PDF", "Ctrl+P"),
+            ],
+        ),
+    ];
+    for (idx, (heading, rows)) in groups.iter().enumerate() {
+        if idx > 0 {
+            ui.add_space(12.0);
+        }
+        theme::text(ui, *heading, theme::semibold(13.5), palette.accent);
+        ui.add_space(6.0);
+        for (action, keys) in *rows {
+            ui.horizontal(|ui| {
+                theme::text(ui, *action, theme::regular(13.0), palette.text);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    Frame::new()
+                        .fill(palette.surface)
+                        .stroke(Stroke::new(1.0, palette.outline))
+                        .corner_radius(CornerRadius::same(6))
+                        .inner_margin(Margin::symmetric(8, 3))
+                        .show(ui, |ui| {
+                            theme::text(
+                                ui,
+                                super::keys::label(keys),
+                                theme::medium(11.5),
+                                palette.secondary,
+                            );
+                        });
+                });
+            });
+            ui.add_space(4.0);
+        }
+    }
 }
 
 /// The app lock: a password, PIN, or pattern, how long ZapFast may go unused,

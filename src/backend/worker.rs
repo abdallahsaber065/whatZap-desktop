@@ -9269,6 +9269,10 @@ impl Worker {
             } => self.download_media(chat, message, card, manual),
             Command::FetchAvatar { id, full } => self.fetch_avatar(id, full),
             Command::LoadChatMedia { chat, around } => self.emit_chat_media(chat, around),
+            Command::LoadAllFiles => match self.archive.all_documents(1000) {
+                Ok(files) => self.emit(Event::AllFiles(files)),
+                Err(error) => self.emit(Event::Error(error.to_string())),
+            },
             Command::EditText {
                 chat,
                 id,
@@ -17324,22 +17328,42 @@ async fn prepare_document_from_path(
     let mime_owned = mime.to_owned();
     let upload = upload_file_stream(client, path, MediaType::Document, uploading).await?;
     let name = file_name.unwrap_or("file").to_owned();
-    let message = document_message(
+    let is_pdf = mime_owned.eq_ignore_ascii_case("application/pdf")
+        || crate::pdf_viewer::is_pdf_path(Path::new(&name));
+    let (pdf_thumb, pdf_pages) = if is_pdf {
+        let p = path.to_path_buf();
+        tokio::task::spawn_blocking(move || crate::pdf_viewer::render_first_page_jpeg(&p, 320))
+            .await
+            .ok()
+            .flatten()
+            .map_or((None, None), |(thumb, pages)| (Some(thumb), Some(pages)))
+    } else {
+        (None, None)
+    };
+    let mut message = document_message(
         upload,
         DocumentOptions::default()
             .with_mimetype(mime_owned.clone())
             .with_file_name(name.clone())
             .with_title(name.clone()),
     );
+    if let Some(doc) = message.document_message.as_option_mut() {
+        if let Some(pages) = pdf_pages {
+            doc.page_count = Some(pages);
+        }
+        if let Some(ref thumb) = pdf_thumb {
+            doc.jpeg_thumbnail = Some(thumb.clone());
+        }
+    }
     Ok(PreparedAttachment {
         message,
         content: Content::Document {
             media: media(Some(&mime_owned), Some(size), None, None),
             file_name: name.clone(),
             caption: None,
-            pages: None,
+            pages: pdf_pages,
         },
-        thumbnail: None,
+        thumbnail: pdf_thumb,
         data: PreparedData::File {
             path: path.to_path_buf(),
             move_temp: false,
@@ -17774,22 +17798,44 @@ async fn prepare_document(
     let mime_owned = mime.to_owned();
     let upload = upload_media(client, bytes.clone(), MediaType::Document, uploading).await?;
     let name = file_name.unwrap_or("file").to_owned();
-    let message = document_message(
+    let is_pdf = mime_owned.eq_ignore_ascii_case("application/pdf")
+        || crate::pdf_viewer::is_pdf_path(Path::new(&name));
+    let (pdf_thumb, pdf_pages) = if is_pdf {
+        let data = bytes.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::pdf_viewer::render_first_page_jpeg_from_bytes(data, 320)
+        })
+        .await
+        .ok()
+        .flatten()
+        .map_or((None, None), |(thumb, pages)| (Some(thumb), Some(pages)))
+    } else {
+        (None, None)
+    };
+    let mut message = document_message(
         upload,
         DocumentOptions::default()
             .with_mimetype(mime_owned.clone())
             .with_file_name(name.clone())
             .with_title(name.clone()),
     );
+    if let Some(doc) = message.document_message.as_option_mut() {
+        if let Some(pages) = pdf_pages {
+            doc.page_count = Some(pages);
+        }
+        if let Some(ref thumb) = pdf_thumb {
+            doc.jpeg_thumbnail = Some(thumb.clone());
+        }
+    }
     Ok(Prepared {
         message,
         content: Content::Document {
             media: media(Some(&mime_owned), Some(size), None, None),
             file_name: name.clone(),
             caption: None,
-            pages: None,
+            pages: pdf_pages,
         },
-        thumbnail: None,
+        thumbnail: pdf_thumb,
         bytes,
         mime: mime_owned,
         file_name: Some(name),
