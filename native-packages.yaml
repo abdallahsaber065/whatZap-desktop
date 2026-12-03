@@ -26,7 +26,7 @@ libraries:
 nfpm:
   name: zapfast
   maintainer: Lucas Apolinario <lucasapolinarioo@users.noreply.github.com>
-  homepage: https://github.com/lucasapolinarioo/zapfast-plus
+  homepage: https://github.com/abdallahsaber065/zapfast-plus
   description: ZapFast Plus native WhatsApp client with privacy features and AMOLED Crimson theme
   license: MIT
   provides: [fastsapp]
@@ -180,7 +180,7 @@ assets:
     local: dist/zapfast-v@VERSION@-macos-universal.dmg
   SOURCE:
     file: zapfast-@VERSION@.tar.gz
-    url: https://github.com/lucasapolinarioo/zapfast-plus/archive/refs/tags/v@VERSION@.tar.gz
+    url: https://github.com/abdallahsaber065/zapfast-plus/archive/refs/tags/v@VERSION@.tar.gz
     checksummed: false
     local: dist/zapfast-@VERSION@.tar.gz
 templates:
