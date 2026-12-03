@@ -536,8 +536,8 @@ pub struct NotificationPrivacy {
 
 /// Builds notification `(title, body)` honoring `hide_sender` and `hide_preview`.
 ///
-/// - `hide_sender && hide_preview`: `("ZapFast Plus", "<New message>")`.
-/// - `hide_sender && !hide_preview`: `("ZapFast Plus", summary)` without chat name,
+/// - `hide_sender && hide_preview`: `("WhatZap Desktop", "<New message>")`.
+/// - `hide_sender && !hide_preview`: `("WhatZap Desktop", summary)` without chat name,
 ///   account suffix, or group sender prefix.
 /// - `!hide_sender && hide_preview`: `(chat_name [+ account], "<New message>")`.
 /// - Neither: delegates to [`lines`].
@@ -555,8 +555,8 @@ pub fn protected_lines(
     let hidden_body =
         || crate::i18n::pgettext(locale, "notification", "New message").into_owned();
     match (hide_sender, hide_preview) {
-        (true, true) => ("ZapFast Plus".to_owned(), hidden_body()),
-        (true, false) => ("ZapFast Plus".to_owned(), summary.to_owned()),
+        (true, true) => ("WhatZap Desktop".to_owned(), hidden_body()),
+        (true, false) => ("WhatZap Desktop".to_owned(), summary.to_owned()),
         (false, true) => {
             let title = match account {
                 Some(account) => format!("{chat_name} · {account}"),
@@ -584,7 +584,7 @@ pub fn protected_call_lines(
         crate::i18n::gettext(locale, "Incoming voice call").into_owned()
     };
     if hide_caller {
-        return ("ZapFast Plus".to_owned(), body);
+        return ("WhatZap Desktop".to_owned(), body);
     }
     let title = match account {
         Some(account) => format!("{caller_name} · {account}"),
@@ -1115,7 +1115,7 @@ mod tests {
                 true,
                 false,
             ),
-            ("ZapFast Plus".to_owned(), "Save me a seat".to_owned())
+            ("WhatZap Desktop".to_owned(), "Save me a seat".to_owned())
         );
         assert_eq!(
             protected_lines(
@@ -1141,7 +1141,7 @@ mod tests {
                 true,
                 true,
             ),
-            ("ZapFast Plus".to_owned(), "Nova mensagem".to_owned())
+            ("WhatZap Desktop".to_owned(), "Nova mensagem".to_owned())
         );
     }
 
@@ -1157,11 +1157,11 @@ mod tests {
         );
         assert_eq!(
             protected_call_lines(Locale::English, "Ada", false, Some("Work"), true),
-            ("ZapFast Plus".to_owned(), "Incoming call".to_owned())
+            ("WhatZap Desktop".to_owned(), "Incoming call".to_owned())
         );
         assert_eq!(
             protected_call_lines(Locale::English, "Ada", true, None, true),
-            ("ZapFast Plus".to_owned(), "Incoming video call".to_owned())
+            ("WhatZap Desktop".to_owned(), "Incoming video call".to_owned())
         );
     }
 

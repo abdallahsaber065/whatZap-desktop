@@ -618,7 +618,7 @@ fn attach_metadata(
 ) -> Vec<u8> {
     let trimmed = pack_name.trim();
     let name = if trimmed.is_empty() {
-        "ZapFast Plus"
+        "WhatZap Desktop"
     } else {
         trimmed
     };

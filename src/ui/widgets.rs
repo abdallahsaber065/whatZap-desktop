@@ -1188,20 +1188,20 @@ pub fn switch(ui: &mut Ui, palette: &Palette, on: &mut bool) -> egui::Response {
 /// The original ZapFast author's website, linked from the credit line.
 pub const AUTHOR_URL: &str = "https://paolino.me";
 
-/// The ZapFast Plus author's profile, linked from the credit line.
-pub const PLUS_AUTHOR_URL: &str = "https://github.com/lucasapolinarioo";
+/// The WhatZap Desktop author's profile, linked from the credit line.
+pub const PLUS_AUTHOR_URL: &str = "https://github.com/abdallahsaber065";
 
 /// The upstream ZapFast repository URL.
 pub const UPSTREAM_URL: &str = "https://github.com/crmne/zapfast";
 
-/// Renders a two-line credit attributing ZapFast Plus to Lucas Apolinário
+/// Renders a two-line credit attributing WhatZap Desktop to Abdallah Saber
 /// ([`PLUS_AUTHOR_URL`]) and upstream ZapFast to Carmine Paolino
 /// ([`AUTHOR_URL`]). Returns the clicked URL, if any.
 pub fn credit(ui: &mut Ui, palette: &Palette, locale: crate::i18n::Locale) -> Option<&'static str> {
     let mut clicked = None;
 
-    // Translators: {name} is replaced by the ZapFast Plus author's name, shown as a link.
-    let plus_sentence = crate::i18n::gettext(locale, "ZapFast Plus by {name}");
+    // Translators: {name} is replaced by the WhatZap Desktop author's name, shown as a link.
+    let plus_sentence = crate::i18n::gettext(locale, "WhatZap Desktop by {name}");
     let (plus_before, plus_after) = plus_sentence
         .split_once("{name}")
         .unwrap_or((&plus_sentence, ""));
@@ -1209,7 +1209,7 @@ pub fn credit(ui: &mut Ui, palette: &Palette, locale: crate::i18n::Locale) -> Op
         ui.spacing_mut().item_spacing.x = 0.0;
         theme::text(ui, "\u{2665}  ", theme::regular(13.0), palette.danger);
         theme::text(ui, plus_before, theme::regular(13.0), palette.secondary);
-        if theme::link(ui, "Lucas Apolinário", theme::semibold(13.0), palette.link)
+        if theme::link(ui, "Abdallah Saber", theme::semibold(13.0), palette.link)
             .on_hover_text(PLUS_AUTHOR_URL)
             .clicked()
         {

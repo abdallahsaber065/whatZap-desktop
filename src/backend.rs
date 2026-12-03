@@ -1862,6 +1862,8 @@ pub enum Event {
         version: String,
         url: String,
     },
+    /// Outcome of a manual or automatic update check (`Ok(None)` = up to date).
+    UpdateCheckFinished(Result<Option<crate::updates::Release>, String>),
     UpdateSupport(Result<crate::updates::Installation, String>),
     UpdateDistroPlan(Option<crate::updates::DistroPlan>),
     UpdateProgress {

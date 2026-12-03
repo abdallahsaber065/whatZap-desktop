@@ -10443,18 +10443,21 @@ impl Worker {
             Command::CheckForUpdates => {
                 let events = self.events.clone();
                 let waker = self.waker.clone();
-                tokio::task::spawn_blocking(move || match crate::updates::check_for_update() {
-                    Ok(Some(release)) => {
-                        let _ = events.send(Event::UpdateAvailable {
-                            version: release.version,
-                            url: release.url,
-                        });
-                        waker.wake();
+                tokio::task::spawn_blocking(move || {
+                    let outcome = crate::updates::check_for_update()
+                        .map_err(|error| format!("{error:#}"));
+                    match &outcome {
+                        Ok(Some(release)) => {
+                            let _ = events.send(Event::UpdateAvailable {
+                                version: release.version.clone(),
+                                url: release.url.clone(),
+                            });
+                        }
+                        Ok(None) => log::debug!("this is the newest release"),
+                        Err(error) => log::debug!("could not check for a newer release: {error}"),
                     }
-                    Ok(None) => log::debug!("this is the newest release"),
-                    Err(error) => {
-                        log::debug!("could not check for a newer release: {error:#}")
-                    }
+                    let _ = events.send(Event::UpdateCheckFinished(outcome));
+                    waker.wake();
                 });
             }
             Command::SetGbConfig(cfg) => {

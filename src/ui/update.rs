@@ -90,7 +90,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     );
                     theme::text(
                         ui,
-                        format!("ZapFast Plus v{} -> v{}", env!("CARGO_PKG_VERSION"), release.version),
+                        format!("WhatZap Desktop v{} -> v{}", env!("CARGO_PKG_VERSION"), release.version),
                         theme::medium(13.0),
                         palette.accent,
                     );
@@ -195,7 +195,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         egui::Label::new(
                             RichText::new(gettext(
                                 locale,
-                                "ZapFast Plus will restart briefly to apply the new version and reconnect automatically.",
+                                "WhatZap Desktop will restart briefly to apply the new version and reconnect automatically.",
                             ))
                             .font(theme::regular(13.5))
                             .color(palette.secondary),
@@ -305,6 +305,22 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         .clicked()
                         {
                             close = true;
+                        }
+                    } else if matches!(
+                        app.update_download,
+                        DownloadState::Downloading { .. }
+                    ) {
+                        ui.add_space(6.0);
+                        if theme::soft_button(
+                            ui,
+                            &palette,
+                            None,
+                            &gettext(locale, "Run in background"),
+                            false,
+                        )
+                        .clicked()
+                        {
+                            app.show_update = false;
                         }
                     }
                 });

@@ -99,7 +99,7 @@ fn privacy_section(app: &App) -> Section {
     // #2 Ocultar segundo visto (manter apenas 1 visto)
     s.row(
         gettext(locale, "Hide 2nd tick (1 tick)").into_owned(),
-        gettext(locale, "ZapFast Plus sends only passive receipts (inactive) and blocks all local leaks (typing, read, played audio, status, and call receipts). Your linked primary phone still confirms delivery while online.").into_owned(),
+        gettext(locale, "WhatZap Desktop sends only passive receipts (inactive) and blocks all local leaks (typing, read, played audio, status, and call receipts). Your linked primary phone still confirms delivery while online.").into_owned(),
         |ui, app| {
             gb_switch(
                 ui,
@@ -290,7 +290,7 @@ fn privacy_section(app: &App) -> Section {
         translated(locale, "Do Not Disturb mode (DND)"),
         translated(
             locale,
-            "Pauses the WhatsApp connection inside ZapFast Plus and silences notifications without disconnecting your device from the internet.",
+            "Pauses the WhatsApp connection inside WhatZap Desktop and silences notifications without disconnecting your device from the internet.",
         ),
         |ui, app| {
             let mut on = app.settings.gb.dnd_mode;
@@ -307,7 +307,7 @@ fn privacy_section(app: &App) -> Section {
         translated(locale, "Always online"),
         translated(
             locale,
-            "Keeps your account appearing online while ZapFast Plus is connected. Enabling this automatically turns off Ghost mode and Freeze last seen.",
+            "Keeps your account appearing online while WhatZap Desktop is connected. Enabling this automatically turns off Ghost mode and Freeze last seen.",
         ),
         |ui, app| {
             let mut on = app.settings.gb.always_online;
@@ -1013,7 +1013,7 @@ fn productivity_section(app: &App) -> Section {
         translated(locale, "Integrated browser"),
         translated(
             locale,
-            "Opens HTTP/HTTPS message links inside ZapFast Plus's built-in reader instead of your external web browser.",
+            "Opens HTTP/HTTPS message links inside WhatZap Desktop's built-in reader instead of your external web browser.",
         ),
         |ui, app| {
             gb_switch(
@@ -1246,7 +1246,7 @@ fn media_status_section(app: &App) -> Section {
         translated(locale, "Large videos send mode"),
         translated(
             locale,
-            "Choose how ZapFast Plus sends videos larger than the inline limit or in non-MP4 formats.",
+            "Choose how WhatZap Desktop sends videos larger than the inline limit or in non-MP4 formats.",
         ),
         move |ui, app| {
             let current = app.settings.gb.video_send_mode;

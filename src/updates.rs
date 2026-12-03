@@ -14,8 +14,7 @@ pub use fastframe_update::{
 use fastframe_update::{MacConfig, ReqwestTransport, UpdateConfig};
 use sha2::{Digest, Sha256};
 
-/// ZapFast Plus personal fork releases; signed with the fork's Ed25519 key
-/// and pointed at `abdallahsaber065/zapfast-plus`.
+/// WhatZap Desktop releases; signed with the repository's Ed25519 key.
 pub const CONFIG: UpdateConfig = UpdateConfig {
     legacy_names: &[],
     macos: MacConfig {
@@ -27,7 +26,7 @@ pub const CONFIG: UpdateConfig = UpdateConfig {
     additional_publisher_keys: &[],
     ..UpdateConfig::new(
         "abdallahsaber065/zapfast-plus",
-        "ZapFast Plus",
+        "WhatZap Desktop",
         "zapfast",
         env!("CARGO_PKG_VERSION"),
     )
@@ -67,10 +66,21 @@ pub struct DistroPrepared {
     pub staging_dir: PathBuf,
 }
 
+/// Live status of manual / automatic update checks for Settings & Rail UI.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum UpdateCheckState {
+    #[default]
+    Idle,
+    Checking,
+    UpToDate,
+    Available,
+    Failed(String),
+}
+
 /// Builds a proxy-aware blocking HTTP client for GitHub release API and asset downloads.
 fn http_client() -> Result<reqwest::blocking::Client> {
     let mut builder = reqwest::blocking::Client::builder()
-        .user_agent(format!("ZapFastPlus/{}", env!("CARGO_PKG_VERSION")));
+        .user_agent(format!("WhatZapDesktop/{}", env!("CARGO_PKG_VERSION")));
     if let Some(proxy) = crate::proxy::reqwest_proxy() {
         builder = builder.proxy(proxy);
     }
@@ -136,15 +146,15 @@ pub fn platform_label(
                 format!("Linux · AppImage ({arch})")
             }
         }
-        Some(Kind::WindowsInstaller) => format!("Windows · Instalador MSI ({arch})"),
+        Some(Kind::WindowsInstaller) => format!("Windows · MSI Installer ({arch})"),
         Some(Kind::MacBundle) => "macOS · Universal (.dmg)".to_owned(),
         Some(Kind::Portable) => {
             if cfg!(windows) {
-                format!("Windows · Portátil (.zip, {arch})")
+                format!("Windows · Portable (.zip, {arch})")
             } else if let Some(name) = linux_distro_name() {
-                format!("Linux · {name} · Portátil (.tar.gz, {arch})")
+                format!("Linux · {name} · Portable (.tar.gz, {arch})")
             } else {
-                format!("Linux · Portátil (.tar.gz, {arch})")
+                format!("Linux · Portable (.tar.gz, {arch})")
             }
         }
         None => {
@@ -606,7 +616,7 @@ pub fn apply_distro_update(prepared: DistroPrepared, arguments: Vec<String>) -> 
 #[cfg(not(target_os = "linux"))]
 pub fn apply_distro_update(_prepared: DistroPrepared, _arguments: Vec<String>) -> Result<()> {
     Err(anyhow!(
-        "A instalação automática usa o atualizador nativo nesta plataforma."
+        "Automatic installation uses the native updater on this platform."
     ))
 }
 

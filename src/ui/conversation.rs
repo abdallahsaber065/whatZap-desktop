@@ -297,7 +297,7 @@ fn empty(app: &mut App, ui: &mut egui::Ui) {
     ui.painter().text(
         center,
         Align2::CENTER_CENTER,
-        "ZapFast Plus",
+        "WhatZap Desktop",
         theme::bold(24.0),
         palette.text,
     );

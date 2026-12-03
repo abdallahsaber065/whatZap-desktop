@@ -823,6 +823,8 @@ pub struct App {
     last_update_check: Option<Instant>,
     pub show_update: bool,
     pub update_download: crate::updates::DownloadState,
+    pub update_check: crate::updates::UpdateCheckState,
+    pub update_manual_check: bool,
     pub update_support: Option<Result<crate::updates::Installation, String>>,
     pub update_distro_plan: Option<crate::updates::DistroPlan>,
     pub update_distro_prepared: Option<Box<crate::updates::DistroPrepared>>,
@@ -1444,7 +1446,7 @@ fn closing_keeps_running(dock: bool, tray_shown: bool, keep_running: bool) -> bo
 /// How often the panel's light or dark style is read again.
 const TRAY_COLOUR_EVERY: Duration = Duration::from_secs(3);
 
-/// Keeps the tray icon in ZapFast Plus's full AMOLED black-and-red colours on
+/// Keeps the tray icon in WhatZap Desktop's full AMOLED black-and-red colours on
 /// every panel instead of replacing it with a flat monochrome silhouette.
 fn tray_colour(_panel_dark: Option<bool>) -> fastframe_tray::IconColour {
     fastframe_tray::IconColour::Original
@@ -1824,6 +1826,8 @@ impl App {
             last_update_check: None,
             show_update: false,
             update_download: Default::default(),
+            update_check: Default::default(),
+            update_manual_check: false,
             update_support: None,
             update_distro_plan: None,
             update_distro_prepared: None,
@@ -4578,7 +4582,7 @@ impl App {
                                 || self.app_lock.is_locked()
                                 || !self.settings.notification_content;
                             let title = if hide_sender {
-                                "ZapFast Plus".to_owned()
+                                "WhatZap Desktop".to_owned()
                             } else {
                                 format!("{name} ficou online")
                             };
@@ -5274,7 +5278,7 @@ impl App {
                         let effective_pack = {
                             let trimmed = draft.pack_name.trim();
                             if trimmed.is_empty() {
-                                "ZapFast Plus".to_owned()
+                                "WhatZap Desktop".to_owned()
                             } else {
                                 trimmed.to_owned()
                             }
@@ -5448,7 +5452,7 @@ impl App {
                     self.toast(
                         crate::i18n::gettext(
                             self.locale,
-                            "New version of ZapFast Plus ({version}) available",
+                            "New version of WhatZap Desktop ({version}) available",
                         )
                         .replace("{version}", &notice.version),
                     );
@@ -5456,6 +5460,45 @@ impl App {
                 if !dismissed && !self.show_update {
                     self.show_update = true;
                     self.inspect_update();
+                }
+            }
+            Event::UpdateCheckFinished(result) => {
+                let manual = std::mem::take(&mut self.update_manual_check);
+                self.last_update_check = Some(Instant::now());
+                match result {
+                    Ok(Some(release)) => {
+                        self.update_check = crate::updates::UpdateCheckState::Available;
+                        if manual {
+                            self.update = Some(release);
+                            self.show_update = true;
+                            self.inspect_update();
+                        }
+                    }
+                    Ok(None) => {
+                        self.update_check = crate::updates::UpdateCheckState::UpToDate;
+                        if manual {
+                            self.toast(
+                                crate::i18n::gettext(
+                                    self.locale,
+                                    "You're up to date (WhatZap Desktop v{version})",
+                                )
+                                .replace("{version}", env!("CARGO_PKG_VERSION")),
+                            );
+                        }
+                    }
+                    Err(error) => {
+                        self.update_check =
+                            crate::updates::UpdateCheckState::Failed(error.clone());
+                        if manual {
+                            self.toast_error(
+                                crate::i18n::gettext(
+                                    self.locale,
+                                    "Update check failed: {error}",
+                                )
+                                .replace("{error}", &error),
+                            );
+                        }
+                    }
                 }
             }
             Event::UpdateSupport(result) => {
@@ -5472,14 +5515,34 @@ impl App {
             }
             Event::UpdateDownloaded(result) => match result {
                 Ok(prepared) => {
+                    let version = self
+                        .update
+                        .as_ref()
+                        .map(|r| r.version.clone())
+                        .unwrap_or_default();
                     self.update_download = crate::updates::DownloadState::Ready(prepared);
                     if self.update_auto_install {
+                        self.toast(
+                            crate::i18n::gettext(
+                                self.locale,
+                                "Update verified — installing and restarting…",
+                            ),
+                        );
                         self.actions.push(Action::InstallUpdate);
+                    } else if !version.is_empty() {
+                        self.toast(
+                            crate::i18n::gettext(
+                                self.locale,
+                                "Update v{version} ready — restart to install",
+                            )
+                            .replace("{version}", &version),
+                        );
                     }
                 }
                 Err(error) => {
                     self.update_auto_install = false;
-                    self.update_download = crate::updates::DownloadState::Failed(error);
+                    self.update_download = crate::updates::DownloadState::Failed(error.clone());
+                    self.toast_error(error);
                 }
             },
             Event::DistroUpdateDownloaded(result) => match result {
@@ -5492,14 +5555,20 @@ impl App {
                 }
                 Err(error) => {
                     self.update_auto_install = false;
-                    self.update_download = crate::updates::DownloadState::Failed(error);
+                    self.update_download = crate::updates::DownloadState::Failed(error.clone());
+                    self.toast_error(error);
                 }
             },
             Event::UpdateInstalling(result) => match result {
-                Ok(()) => self.actions.push(Action::Quit),
+                Ok(()) => {
+                    self.save_settings();
+                    self.quit_requested = true;
+                    self.actions.push(Action::Quit);
+                }
                 Err(error) => {
                     self.update_auto_install = false;
-                    self.update_download = crate::updates::DownloadState::Failed(error);
+                    self.update_download = crate::updates::DownloadState::Failed(error.clone());
+                    self.toast_error(error);
                 }
             },
             Event::SendRefused {
@@ -12116,6 +12185,14 @@ impl App {
                 }
                 self.request_chat_search();
             }
+            Action::CheckForUpdates => {
+                if !matches!(self.update_check, crate::updates::UpdateCheckState::Checking) {
+                    self.update_check = crate::updates::UpdateCheckState::Checking;
+                    self.update_manual_check = true;
+                    self.backend.send(Command::CheckForUpdates);
+                    self.inspect_update();
+                }
+            }
             Action::ShowUpdate => {
                 self.show_update = self.update.is_some();
                 self.inspect_update();
@@ -15424,7 +15501,7 @@ impl App {
                             || self.app_lock.is_locked()
                             || !self.settings.notification_content;
                         let title = if hide_sender {
-                            "ZapFast Plus".to_owned()
+                            "WhatZap Desktop".to_owned()
                         } else {
                             format!("Lembrete: {}", rem.chat_label)
                         };
@@ -22674,7 +22751,7 @@ mod tests {
         app.apply_backend_event(
             Event::UpdateAvailable {
                 version: "0.23.0".into(),
-                url: "https://github.com/lucasapolinarioo/zapfast-plus/releases/tag/v0.23.0".into(),
+                url: "https://github.com/abdallahsaber065/zapfast-plus/releases/tag/v0.23.0".into(),
             },
             true,
         );
@@ -22686,7 +22763,7 @@ mod tests {
         app.apply_backend_event(
             Event::UpdateAvailable {
                 version: "0.23.0".into(),
-                url: "https://github.com/lucasapolinarioo/zapfast-plus/releases/tag/v0.23.0".into(),
+                url: "https://github.com/abdallahsaber065/zapfast-plus/releases/tag/v0.23.0".into(),
             },
             true,
         );
@@ -22695,7 +22772,7 @@ mod tests {
         app.apply_backend_event(
             Event::UpdateAvailable {
                 version: "0.24.0".into(),
-                url: "https://github.com/lucasapolinarioo/zapfast-plus/releases/tag/v0.24.0".into(),
+                url: "https://github.com/abdallahsaber065/zapfast-plus/releases/tag/v0.24.0".into(),
             },
             true,
         );
@@ -31490,7 +31567,7 @@ mod app_lock_tests {
         let msg = incoming(&mut app);
         app.maybe_notify(CHAT, &msg);
         let shown = app.notifications.shown.last().unwrap();
-        assert_eq!(shown.title, "ZapFast Plus");
+        assert_eq!(shown.title, "WhatZap Desktop");
         assert_eq!(shown.body, "New message");
         assert_eq!(shown.picture, None);
 

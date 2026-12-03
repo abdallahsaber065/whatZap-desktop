@@ -1,5 +1,5 @@
-# Arabic translation for ZapFast Plus.
-# Copyright (C) 2026 ZapFast Plus
+# Arabic translation for WhatZap Desktop.
+# Copyright (C) 2026 WhatZap Desktop
 #
 msgid ""
 msgstr ""
@@ -513,8 +513,8 @@ msgstr "طباعة"
 msgid "Watched contact is online on WhatsApp"
 msgstr "جهة الاتصال المراقَبة متصلة الآن على واتساب"
 
-msgid "New version of ZapFast Plus ({version}) available"
-msgstr "يتوفر إصدار جديد من ZapFast Plus ({version})"
+msgid "New version of WhatZap Desktop ({version}) available"
+msgstr "يتوفر إصدار جديد من WhatZap Desktop ({version})"
 
 msgid "Chat opened by phone number"
 msgstr "تم فتح الدردشة برقم الهاتف"
@@ -542,3 +542,58 @@ msgstr "تم تصدير {copied} ملف(ات) وسائط إلى {folder}"
 
 msgid "To receive view-once media on PC, enable Android mode in Settings > Plus tools and re-link."
 msgstr "لاستقبال وسائط العرض لمرة واحدة على الكمبيوتر، فعّل وضع Android في الإعدادات > أدوات بلس وأعد الربط."
+
+# Software Updates & Rebranding
+msgid "WhatZap Desktop by {name}"
+msgstr "WhatZap Desktop بواسطة {name}"
+
+msgid "Based on ZapFast by {name}"
+msgstr "مبني على ZapFast بواسطة {name}"
+
+msgid "Software updates"
+msgstr "تحديثات البرنامج"
+
+msgid "Check for updates"
+msgstr "التحقق من التحديثات"
+
+msgid "Checking…"
+msgstr "جارٍ التحقق…"
+
+msgid "Checking GitHub for updates…"
+msgstr "جارٍ التحقق من وجود تحديثات…"
+
+msgid "Downloading update…"
+msgstr "جارٍ تنزيل التحديث…"
+
+msgid "Verifying SHA-256 checksum…"
+msgstr "جارٍ التحقق من سلامة الملف (SHA-256)…"
+
+msgid "Installing update and restarting…"
+msgstr "جارٍ تثبيت التحديث وإعادة التشغيل…"
+
+msgid "Update v{version} ready to install"
+msgstr "التحديث v{version} جاهز للتثبيت"
+
+msgid "Restart and install"
+msgstr "إعادة التشغيل والتثبيت"
+
+msgid "Run in background"
+msgstr "تشغيل في الخلفية"
+
+msgid "You're up to date (v{version})"
+msgstr "أنت على أحدث إصدار (v{version})"
+
+msgid "You're up to date (WhatZap Desktop v{version})"
+msgstr "أنت على أحدث إصدار (WhatZap Desktop v{version})"
+
+msgid "Updated to WhatZap Desktop v{version}"
+msgstr "تم التحديث إلى WhatZap Desktop v{version}"
+
+msgid "Version {version} is available"
+msgstr "الإصدار {version} متوفر الآن"
+
+msgid "Update verified — installing and restarting…"
+msgstr "تم التحقق من التحديث — جارٍ التثبيت وإعادة التشغيل…"
+
+msgid "Update v{version} ready — restart to install"
+msgstr "التحديث v{version} جاهز — أعد التشغيل للتثبيت"

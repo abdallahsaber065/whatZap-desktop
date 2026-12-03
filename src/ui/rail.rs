@@ -335,7 +335,7 @@ fn show_list_button(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
 }
 
 /// Single compact rail button that opens a clean popover containing the
-/// ZapFast Plus quick toggles (Ghost Mode, Privacy Blur, DND, Sticker Maker,
+/// WhatZap Desktop quick toggles (Ghost Mode, Privacy Blur, DND, Sticker Maker,
 /// and Plus Settings) without crowding the navigation rail.
 fn plus_quick_menu_button(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
     let any_active = app.settings.gb.ghost_mode
@@ -499,16 +499,37 @@ fn destination_button(
             Stop::Locked,
             gettext(app.locale, "Locked").into_owned(),
         ),
-        // Same as before the rail: the label says what the click does now.
-        Destination::Settings => (
-            Icon::Settings,
-            Stop::Settings,
-            super::keys::label(if lit {
-                "Close settings (Ctrl+,)"
-            } else {
-                "Settings (Ctrl+,)"
-            }),
-        ),
+        // Same as before the rail: the label says what the click does now,
+        // plus live update progress when checking/downloading/ready.
+        Destination::Settings => {
+            let tip = match &app.update_download {
+                crate::updates::DownloadState::Downloading { received, total } if *total > 0 => {
+                    let pct = ((*received as f64 / *total as f64) * 100.0).clamp(0.0, 100.0);
+                    format!("Downloading update… {pct:.0}%")
+                }
+                crate::updates::DownloadState::Downloading { .. } => {
+                    "Downloading update…".to_owned()
+                }
+                crate::updates::DownloadState::Installing => "Installing update…".to_owned(),
+                crate::updates::DownloadState::Ready(_) => {
+                    "Update ready — click to restart & install".to_owned()
+                }
+                _ if matches!(
+                    app.update_check,
+                    crate::updates::UpdateCheckState::Checking
+                ) =>
+                {
+                    "Checking for updates…".to_owned()
+                }
+                _ if app.update.is_some() => "Settings · Update available".to_owned(),
+                _ => super::keys::label(if lit {
+                    "Close settings (Ctrl+,)"
+                } else {
+                    "Settings (Ctrl+,)"
+                }),
+            };
+            (Icon::Settings, Stop::Settings, tip)
+        }
     };
     let (cell, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let plate = Rect::from_center_size(cell.center(), Vec2::splat(PLATE));
@@ -544,6 +565,31 @@ fn destination_button(
             1.0
         };
         theme::paint_icon(ui, icon, plate, ICON * scale, tint);
+        if destination == Destination::Settings {
+            let busy = matches!(
+                app.update_check,
+                crate::updates::UpdateCheckState::Checking
+            ) || matches!(
+                app.update_download,
+                crate::updates::DownloadState::Downloading { .. }
+                    | crate::updates::DownloadState::Installing
+            );
+            if busy {
+                let spin_rect = Rect::from_center_size(
+                    plate.right_top() + vec2(-6.0, 6.0),
+                    Vec2::splat(11.0),
+                );
+                theme::paint_spinner(ui, spin_rect, 10.0, palette.accent);
+            } else if app.update.is_some()
+                || matches!(app.update_download, crate::updates::DownloadState::Ready(_))
+            {
+                ui.painter().circle_filled(
+                    plate.right_top() + vec2(-6.0, 6.0),
+                    4.0,
+                    palette.accent,
+                );
+            }
+        }
         if badge > 0 {
             widgets::unread_indicator(
                 ui,

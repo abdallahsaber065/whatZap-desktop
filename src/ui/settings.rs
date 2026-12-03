@@ -1388,8 +1388,8 @@ fn sections(app: &App) -> Vec<Section> {
     about_section.block(
         vec![
             "ZapFast".into(),
-            "ZapFast Plus".into(),
-            "Lucas Apolinário".into(),
+            "WhatZap Desktop".into(),
+            "Abdallah Saber".into(),
             "Carmine Paolino".into(),
             translated(locale, "Keyboard shortcuts"),
             translated(locale, "Source code"),
@@ -2604,7 +2604,7 @@ fn about(app: &mut App, ui: &mut egui::Ui) {
         ui.vertical(|ui| {
             theme::text(
                 ui,
-                format!("ZapFast Plus {}", env!("CARGO_PKG_VERSION")),
+                format!("WhatZap Desktop {}", env!("CARGO_PKG_VERSION")),
                 theme::semibold(16.0),
                 palette.text,
             );
@@ -2620,15 +2620,247 @@ fn about(app: &mut App, ui: &mut egui::Ui) {
         });
     });
     ui.add_space(12.0);
+    // Live Software Updates card: manual check, spinner, progress bar & one-click install.
+    Frame::new()
+        .fill(palette.surface)
+        .stroke(Stroke::new(1.0, palette.outline))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::same(14))
+        .show(ui, |ui| {
+            let locale = app.locale;
+            ui.set_width(ui.available_width());
+            let checking = matches!(
+                app.update_check,
+                crate::updates::UpdateCheckState::Checking
+            );
+            let downloading = matches!(
+                app.update_download,
+                crate::updates::DownloadState::Downloading { .. }
+            );
+            let installing = matches!(
+                app.update_download,
+                crate::updates::DownloadState::Installing
+            );
+            let ready = matches!(
+                app.update_download,
+                crate::updates::DownloadState::Ready(_)
+            ) || app.update_distro_prepared.is_some();
+
+            ui.horizontal(|ui| {
+                theme::icon(ui, Icon::Download, 16.0, palette.accent);
+                theme::text(
+                    ui,
+                    crate::i18n::gettext(locale, "Software updates"),
+                    theme::semibold(14.5),
+                    palette.text,
+                );
+                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                    let busy = checking || downloading || installing;
+                    ui.add_enabled_ui(!busy, |ui| {
+                        let btn_label = if checking {
+                            crate::i18n::gettext(locale, "Checking…")
+                        } else {
+                            crate::i18n::gettext(locale, "Check for updates")
+                        };
+                        if theme::soft_button(
+                            ui,
+                            &palette,
+                            Some(Icon::Refresh),
+                            btn_label.as_ref(),
+                            false,
+                        )
+                        .clicked()
+                        {
+                            app.actions.push(Action::CheckForUpdates);
+                        }
+                    });
+                });
+            });
+
+            ui.add_space(8.0);
+            match &app.update_download {
+                crate::updates::DownloadState::Downloading { received, total } => {
+                    let pct = if *total > 0 {
+                        ((*received as f64 / *total as f64) * 100.0).clamp(0.0, 100.0)
+                    } else {
+                        0.0
+                    };
+                    let verifying = *total > 0 && received == total;
+                    ui.horizontal(|ui| {
+                        theme::spinner(ui, 14.0, palette.accent);
+                        let status_msg = if verifying {
+                            crate::i18n::gettext(locale, "Verifying SHA-256 checksum…")
+                                .into_owned()
+                        } else if *total > 0 {
+                            format!(
+                                "{} {:.0}% ({:.1} / {:.1} MB)",
+                                crate::i18n::gettext(locale, "Downloading update…"),
+                                pct,
+                                *received as f64 / 1_000_000.0,
+                                *total as f64 / 1_000_000.0,
+                            )
+                        } else {
+                            crate::i18n::gettext(locale, "Downloading update…").into_owned()
+                        };
+                        theme::text(ui, status_msg, theme::medium(13.0), palette.text);
+                    });
+                    if *total > 0 {
+                        ui.add_space(6.0);
+                        ui.add(
+                            egui::ProgressBar::new((*received as f32 / *total as f32).clamp(0.0, 1.0))
+                                .fill(palette.accent)
+                                .desired_height(6.0),
+                        );
+                    }
+                }
+                crate::updates::DownloadState::Installing => {
+                    ui.horizontal(|ui| {
+                        theme::spinner(ui, 14.0, palette.accent);
+                        theme::text(
+                            ui,
+                            crate::i18n::gettext(
+                                locale,
+                                "Installing update and restarting…",
+                            ),
+                            theme::medium(13.0),
+                            palette.accent,
+                        );
+                    });
+                }
+                crate::updates::DownloadState::Ready(_) => {
+                    let ver = app
+                        .update
+                        .as_ref()
+                        .map(|u| u.version.as_str())
+                        .unwrap_or("new");
+                    ui.horizontal_wrapped(|ui| {
+                        theme::icon(ui, Icon::CircleCheck, 15.0, palette.accent);
+                        theme::text(
+                            ui,
+                            crate::i18n::gettext(locale, "Update v{version} ready to install")
+                                .replace("{version}", ver),
+                            theme::semibold(13.0),
+                            palette.accent,
+                        );
+                    });
+                    ui.add_space(8.0);
+                    if theme::soft_button(
+                        ui,
+                        &palette,
+                        Some(Icon::Download),
+                        crate::i18n::gettext(locale, "Restart and install").as_ref(),
+                        true,
+                    )
+                    .clicked()
+                    {
+                        app.actions.push(Action::InstallUpdate);
+                    }
+                }
+                crate::updates::DownloadState::Failed(error) => {
+                    theme::paragraph(ui, error, theme::regular(12.5), palette.danger);
+                    if app.update.is_some() {
+                        ui.add_space(6.0);
+                        if theme::soft_button(
+                            ui,
+                            &palette,
+                            Some(Icon::Refresh),
+                            crate::i18n::gettext(locale, "Retry download").as_ref(),
+                            true,
+                        )
+                        .clicked()
+                        {
+                            app.actions.push(Action::DownloadAndInstallUpdate);
+                        }
+                    }
+                }
+                crate::updates::DownloadState::Idle => {
+                    if checking {
+                        ui.horizontal(|ui| {
+                            theme::spinner(ui, 14.0, palette.accent);
+                            theme::text(
+                                ui,
+                                crate::i18n::gettext(locale, "Checking GitHub for updates…"),
+                                theme::regular(13.0),
+                                palette.secondary,
+                            );
+                        });
+                    } else if ready {
+                        if theme::soft_button(
+                            ui,
+                            &palette,
+                            Some(Icon::Download),
+                            crate::i18n::gettext(locale, "Restart and install").as_ref(),
+                            true,
+                        )
+                        .clicked()
+                        {
+                            app.actions.push(Action::InstallUpdate);
+                        }
+                    } else if let Some(update) = &app.update {
+                        let ver = update.version.clone();
+                        theme::text(
+                            ui,
+                            crate::i18n::gettext(locale, "Version {version} is available")
+                                .replace("{version}", &ver),
+                            theme::semibold(13.0),
+                            palette.accent,
+                        );
+                        ui.add_space(8.0);
+                        ui.horizontal_wrapped(|ui| {
+                            let label = crate::i18n::gettext(locale, "Update to {version}")
+                                .replace("{version}", &ver);
+                            if theme::soft_button(
+                                ui,
+                                &palette,
+                                Some(Icon::Download),
+                                &label,
+                                true,
+                            )
+                            .clicked()
+                            {
+                                app.actions.push(Action::ShowUpdate);
+                            }
+                        });
+                    } else {
+                        match &app.update_check {
+                            crate::updates::UpdateCheckState::UpToDate => {
+                                ui.horizontal(|ui| {
+                                    theme::icon(ui, Icon::CircleCheck, 14.5, palette.accent);
+                                    theme::text(
+                                        ui,
+                                        crate::i18n::gettext(
+                                            locale,
+                                            "You're up to date (v{version})",
+                                        )
+                                        .replace("{version}", env!("CARGO_PKG_VERSION")),
+                                        theme::regular(13.0),
+                                        palette.secondary,
+                                    );
+                                });
+                            }
+                            crate::updates::UpdateCheckState::Failed(err) => {
+                                theme::paragraph(ui, err, theme::regular(12.5), palette.danger);
+                            }
+                            _ => {
+                                theme::text(
+                                    ui,
+                                    crate::i18n::gettext(
+                                        locale,
+                                        "Click 'Check for updates' to check for new signed releases.",
+                                    ),
+                                    theme::regular(12.5),
+                                    palette.secondary,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        });
+
+    ui.add_space(12.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-        if let Some(update) = &app.update {
-            let label = crate::i18n::gettext(app.locale, "Update to {version}")
-                .replace("{version}", &update.version);
-            if theme::soft_button(ui, &palette, Some(Icon::Download), &label, false).clicked() {
-                app.actions.push(Action::ShowUpdate);
-            }
-        }
         if theme::soft_button(
             ui,
             &palette,

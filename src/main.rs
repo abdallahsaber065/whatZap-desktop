@@ -633,7 +633,7 @@ fn native_options(
     let default_size = demo_size_arg().unwrap_or([1180.0, 780.0]);
     let demo = demo_persistence.is_some();
     let viewport = egui::ViewportBuilder::default()
-        .with_title(if demo { "ZapFast Plus Demo" } else { "ZapFast Plus" })
+        .with_title(if demo { "WhatZap Desktop Demo" } else { "WhatZap Desktop" })
         .with_app_id(if demo {
             "zapfast-demo".to_owned()
         } else {
@@ -866,6 +866,13 @@ impl Shell {
             .filter_map(|account| account.backend.take_startup())
             .collect();
         if let Some(receipt) = self.update_receipt.take() {
+            app.toast(
+                zapfast::i18n::gettext(
+                    app.locale,
+                    "Updated to WhatZap Desktop v{version}",
+                )
+                .replace("{version}", env!("CARGO_PKG_VERSION")),
+            );
             std::thread::spawn(move || {
                 if let Err(error) = receipt.acknowledge() {
                     log::warn!("could not acknowledge the update: {error:#}");
