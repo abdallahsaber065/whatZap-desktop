@@ -18,6 +18,7 @@ use super::widgets;
 /// Left panel rendered in place of the chat list when `app.page == Page::Files`.
 pub fn sidebar(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
+    let locale = app.locale;
     let panel = egui::Panel::left("files-sidebar")
         .resizable(true)
         .default_size(app.settings.sidebar_width)
@@ -36,7 +37,12 @@ pub fn sidebar(app: &mut App, ui: &mut egui::Ui) {
             .show(ui, |ui| {
                 // Header row.
                 ui.horizontal(|ui| {
-                    theme::text(ui, "Files", theme::bold(20.0), palette.text);
+                    theme::text(
+                        ui,
+                        crate::i18n::gettext(locale, "Files"),
+                        theme::bold(20.0),
+                        palette.text,
+                    );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if theme::icon_button(
                             ui,
@@ -44,7 +50,7 @@ pub fn sidebar(app: &mut App, ui: &mut egui::Ui) {
                             17.0,
                             palette.secondary,
                             palette.text,
-                            "Refresh files",
+                            crate::i18n::gettext(locale, "Refresh files").as_ref(),
                         )
                         .clicked()
                         {
@@ -61,7 +67,7 @@ pub fn sidebar(app: &mut App, ui: &mut egui::Ui) {
                     &palette,
                     egui::Id::unique("files-overview-search"),
                     &mut app.files_search,
-                    "Search files or chats",
+                    crate::i18n::gettext(locale, "Search files or chats").as_ref(),
                     width,
                 );
                 ui.add_space(12.0);
@@ -95,7 +101,8 @@ pub fn sidebar(app: &mut App, ui: &mut egui::Ui) {
                                 FilesFilter::CodeText => FileCategory::CodeText.badge_color(),
                                 _ => palette.accent,
                             };
-                            if category_row(ui, &palette, icon, accent, filter.label(), count, selected)
+                            let label = crate::i18n::gettext(locale, filter.label());
+                            if category_row(ui, &palette, icon, accent, label.as_ref(), count, selected)
                                 .clicked()
                             {
                                 app.files_filter = filter;
@@ -120,18 +127,21 @@ pub fn sidebar(app: &mut App, ui: &mut egui::Ui) {
                                 ui.set_width(ui.available_width());
                                 theme::text(
                                     ui,
-                                    "Local downloads",
+                                    crate::i18n::gettext(locale, "Local downloads"),
                                     theme::semibold(12.5),
                                     palette.text,
                                 );
                                 ui.add_space(3.0);
+                                let summary = crate::i18n::gettext(
+                                    locale,
+                                    "{downloaded} of {total} files cached ({size})",
+                                )
+                                .replace("{downloaded}", &downloaded_count.to_string())
+                                .replace("{total}", &app.all_files.len().to_string())
+                                .replace("{size}", &crate::util::bytes(downloaded_bytes));
                                 theme::text(
                                     ui,
-                                    format!(
-                                        "{downloaded_count} of {} files cached ({})",
-                                        app.all_files.len(),
-                                        crate::util::bytes(downloaded_bytes)
-                                    ),
+                                    summary,
                                     theme::regular(11.5),
                                     palette.secondary,
                                 );
@@ -189,28 +199,49 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
-                theme::text(ui, app.files_filter.label(), theme::bold(18.0), palette.text);
                 theme::text(
                     ui,
-                    format!("{} files across unlocked chats", items.len()),
-                    theme::regular(12.0),
-                    palette.secondary,
+                    crate::i18n::gettext(locale, app.files_filter.label()),
+                    theme::bold(18.0),
+                    palette.text,
                 );
+                let count_line =
+                    crate::i18n::gettext(locale, "{count} files across unlocked chats")
+                        .replace("{count}", &items.len().to_string());
+                theme::text(ui, count_line, theme::regular(12.5), palette.secondary);
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                if widgets::chip_button(ui, &palette, "List", !app.files_grid_mode).clicked() {
+                if widgets::chip_button(
+                    ui,
+                    &palette,
+                    crate::i18n::gettext(locale, "List").as_ref(),
+                    !app.files_grid_mode,
+                )
+                .clicked()
+                {
                     app.files_grid_mode = false;
                 }
-                if widgets::chip_button(ui, &palette, "Grid", app.files_grid_mode).clicked() {
+                if widgets::chip_button(
+                    ui,
+                    &palette,
+                    crate::i18n::gettext(locale, "Grid").as_ref(),
+                    app.files_grid_mode,
+                )
+                .clicked()
+                {
                     app.files_grid_mode = true;
                 }
                 egui::ComboBox::from_id_salt("files-sort-combo")
-                    .selected_text(app.files_sort.label())
+                    .selected_text(crate::i18n::gettext(locale, app.files_sort.label()).as_ref())
                     .width(136.0)
                     .show_ui(ui, |ui| {
                         for sort in FilesSort::ALL {
-                            ui.selectable_value(&mut app.files_sort, sort, sort.label());
+                            ui.selectable_value(
+                                &mut app.files_sort,
+                                sort,
+                                crate::i18n::gettext(locale, sort.label()).as_ref(),
+                            );
                         }
                     });
             });
@@ -223,16 +254,24 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     );
 
     if items.is_empty() {
+        let empty_title = crate::i18n::gettext(locale, "No matching files");
+        let empty_body = if app.all_files.is_empty() {
+            crate::i18n::gettext(
+                locale,
+                "PDFs and documents shared across your chats will appear here.",
+            )
+        } else {
+            crate::i18n::gettext(
+                locale,
+                "Try clearing your search or switching to another category.",
+            )
+        };
         widgets::empty_state(
             ui,
             &palette,
             Icon::FileText,
-            "No matching files",
-            if app.all_files.is_empty() {
-                "PDFs and documents shared across your chats will appear here."
-            } else {
-                "Try clearing your search or switching to another category."
-            },
+            empty_title.as_ref(),
+            empty_body.as_ref(),
         );
         return;
     }

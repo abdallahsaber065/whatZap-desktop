@@ -219,7 +219,7 @@ pub fn detect_distro_plan() -> Option<DistroPlan> {
         .any(|prefix| exe_str.starts_with(prefix));
     if !in_system_dir && is_parent_writable(&exe) {
         return Some(DistroPlan {
-            label: format!("{distro_tag} · Binário local ({arch})"),
+            label: format!("{distro_tag} · Local binary ({arch})"),
             strategy: DistroStrategy::LinuxUserBinary {
                 executable: exe,
                 arch,
@@ -372,13 +372,13 @@ pub fn download_distro_update(
         .get(&api_url)
         .header("Accept", "application/vnd.github+json")
         .send()
-        .context("Não foi possível consultar a release no GitHub")?
+        .context("Could not query release on GitHub")?
         .error_for_status()
-        .context("Release não encontrada no GitHub")?
+        .context("Release not found on GitHub")?
         .text()
-        .context("Falha ao ler resposta da API de releases do GitHub")?;
+        .context("Failed to read GitHub releases API response")?;
     let gh_release: GithubRelease =
-        serde_json::from_str(&body).context("Resposta inválida da API de releases do GitHub")?;
+        serde_json::from_str(&body).context("Invalid GitHub releases API response")?;
 
     let candidates = distro_asset_candidates(&version, &plan.strategy);
     let asset = candidates
@@ -386,7 +386,7 @@ pub fn download_distro_update(
         .find_map(|wanted| gh_release.assets.iter().find(|a| a.name == *wanted))
         .ok_or_else(|| {
             anyhow!(
-                "Nenhum pacote compatível ({}) encontrado na release v{version}.",
+                "No compatible package ({}) found in release v{version}.",
                 candidates.join(", ")
             )
         })?;
@@ -397,29 +397,29 @@ pub fn download_distro_update(
         .assets
         .iter()
         .find(|a| a.name == "checksums.txt")
-        .ok_or_else(|| anyhow!("A release v{version} não contém checksums.txt."))?;
+        .ok_or_else(|| anyhow!("Release v{version} does not contain checksums.txt."))?;
     let sig_asset = gh_release
         .assets
         .iter()
         .find(|a| a.name == "checksums.txt.sig")
-        .ok_or_else(|| anyhow!("A release v{version} não contém checksums.txt.sig."))?;
+        .ok_or_else(|| anyhow!("Release v{version} does not contain checksums.txt.sig."))?;
 
     let checksums_bytes = client
         .get(&sums_asset.browser_download_url)
         .send()
-        .context("Falha ao baixar checksums.txt")?
+        .context("Failed to download checksums.txt")?
         .error_for_status()
-        .context("Erro HTTP ao baixar checksums.txt")?
+        .context("HTTP error downloading checksums.txt")?
         .bytes()
-        .context("Falha ao ler checksums.txt")?;
+        .context("Failed to read checksums.txt")?;
     let sig_bytes = client
         .get(&sig_asset.browser_download_url)
         .send()
-        .context("Falha ao baixar checksums.txt.sig")?
+        .context("Failed to download checksums.txt.sig")?
         .error_for_status()
-        .context("Erro HTTP ao baixar checksums.txt.sig")?
+        .context("HTTP error downloading checksums.txt.sig")?
         .bytes()
-        .context("Falha ao ler checksums.txt.sig")?;
+        .context("Failed to read checksums.txt.sig")?;
 
     verify_manifest_signature(
         &checksums_bytes,
@@ -429,12 +429,12 @@ pub fn download_distro_update(
     )?;
 
     let checksums_text = std::str::from_utf8(&checksums_bytes)
-        .context("checksums.txt não está em UTF-8 válido")?;
+        .context("checksums.txt is not valid UTF-8")?;
     let expected_sha = parse_checksums(checksums_text)
         .remove(&asset.name)
         .ok_or_else(|| {
             anyhow!(
-                "checksums.txt não possui entrada SHA-256 para {}.",
+                "checksums.txt has no SHA-256 entry for {}.",
                 asset.name
             )
         })?;
@@ -444,17 +444,17 @@ pub fn download_distro_update(
         std::process::id()
     ));
     let _ = fs::remove_dir_all(&staging_dir);
-    fs::create_dir_all(&staging_dir).context("Não foi possível criar pasta temporária")?;
+    fs::create_dir_all(&staging_dir).context("Could not create temporary directory")?;
     let staged_file = staging_dir.join(&asset.name);
 
     let mut resp = client
         .get(&asset.browser_download_url)
         .send()
-        .context("Falha ao baixar o pacote de atualização")?
+        .context("Failed to download update package")?
         .error_for_status()
-        .context("Erro HTTP ao baixar atualização")?;
+        .context("HTTP error downloading update")?;
     let total = resp.content_length().unwrap_or(asset.size);
-    let mut out = File::create(&staged_file).context("Não foi possível gravar o download")?;
+    let mut out = File::create(&staged_file).context("Could not write downloaded file")?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     let mut received = 0u64;
@@ -480,7 +480,7 @@ pub fn download_distro_update(
     if actual != expected_sha {
         let _ = fs::remove_dir_all(&staging_dir);
         return Err(anyhow!(
-            "Falha na verificação SHA-256 do arquivo baixado ({}).",
+            "SHA-256 verification failed for downloaded file ({}).",
             asset.name
         ));
     }
@@ -529,18 +529,18 @@ pub fn apply_distro_update(prepared: DistroPrepared, arguments: Vec<String>) -> 
                 .arg("-C")
                 .arg(&unpacked)
                 .status()
-                .context("Falha ao extrair arquivo .tar.gz")?;
-            ensure!(status.success(), "Erro ao extrair o pacote .tar.gz");
+                .context("Failed to extract .tar.gz archive")?;
+            ensure!(status.success(), "Error extracting .tar.gz package");
             let new_bin = find_binary_named(&unpacked, "zapfast")
-                .ok_or_else(|| anyhow!("Binário zapfast não encontrado no pacote baixado"))?;
+                .ok_or_else(|| anyhow!("zapfast binary not found in downloaded package"))?;
             fs::set_permissions(&new_bin, fs::Permissions::from_mode(0o755))?;
             let probe = std::process::Command::new(&new_bin)
                 .arg("--version")
                 .output()
-                .context("Falha ao verificar a versão do novo binário")?;
+                .context("Failed to verify version of new binary")?;
             ensure!(
                 probe.status.success(),
-                "O novo binário falhou no teste --version"
+                "New binary failed --version check"
             );
             let backup = executable.with_extension("prev");
             script.push_str(&format!(
@@ -609,7 +609,7 @@ pub fn apply_distro_update(prepared: DistroPrepared, arguments: Vec<String>) -> 
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
-        .context("Não foi possível iniciar o instalador da atualização")?;
+        .context("Could not start update installer")?;
     Ok(())
 }
 

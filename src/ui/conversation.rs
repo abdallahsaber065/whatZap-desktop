@@ -897,7 +897,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                                 ui,
                                 &palette,
                                 Some(Icon::Clock),
-                                "Agendar mensagem…",
+                                crate::i18n::gettext(app.locale, "Schedule message…").as_ref(),
                             ) {
                                 app.actions
                                     .push(Action::ShowDialog(Dialog::GbScheduleMessage(
@@ -907,11 +907,11 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                             if !chat.is_group() && !chat.is_channel() {
                                 let watched = app.settings.gb.is_watching_online(&chat.id);
                                 let lbl = if watched {
-                                    "Parar alerta de online"
+                                    crate::i18n::gettext(app.locale, "Stop online alert")
                                 } else {
-                                    "Avisar quando ficar online"
+                                    crate::i18n::gettext(app.locale, "Notify when online")
                                 };
-                                if widgets::menu_item(ui, &palette, Some(Icon::Bell), lbl) {
+                                if widgets::menu_item(ui, &palette, Some(Icon::Bell), lbl.as_ref()) {
                                     app.actions
                                         .push(Action::GbToggleWatchOnline(chat.id.clone()));
                                 }
@@ -920,7 +920,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                                 ui,
                                 &palette,
                                 Some(Icon::Image),
-                                "Papel de parede desta conversa…",
+                                crate::i18n::gettext(app.locale, "Chat wallpaper…").as_ref(),
                             ) {
                                 app.actions.push(Action::ShowDialog(Dialog::GbChatWallpaper(
                                     chat.id.clone(),
@@ -8139,6 +8139,19 @@ fn context_menu(
         }
         actions.push(Action::Reply(message.id.clone()));
     }
+    if !matches!(origin, MenuOrigin::List)
+        && message.private_reply_recipient().is_some()
+        && item(
+            ui,
+            Icon::Reply,
+            &crate::i18n::gettext(view.locale, "Reply privately"),
+        )
+    {
+        actions.push(Action::ReplyPrivately {
+            chat: chat.clone(),
+            message: message.id.clone(),
+        });
+    }
     let context_link = ui
         .ctx()
         .data(|data| data.get_temp::<String>(context_link_id(ui.layer_id().id)));
@@ -8235,8 +8248,20 @@ fn context_menu(
         }
         actions.push(Action::SelectMessage(message.id.clone()));
     }
+    if has_message_info(message)
+        && item(
+            ui,
+            Icon::Info,
+            &crate::i18n::gettext(view.locale, "Message info"),
+        )
+    {
+        actions.push(Action::ShowDialog(Dialog::MessageInfo {
+            chat: chat.clone(),
+            message: message.id.clone(),
+        }));
+    }
 
-    // Direct media / document action (at most 1-2 rows at top level).
+    // Direct media / document actions.
     if let Some(path) = viewer_file(message)
         && item(
             ui,
@@ -8372,50 +8397,48 @@ fn context_menu(
         }
     }
 
-    // Compact "More actions" submenu keeps secondary, Plus, reminder, export,
-    // and info actions cleanly tucked away so the main menu stays concise.
+    // Styled "More actions" submenu holds extra/advanced actions (Translate,
+    // Copy excerpt, Remind me, Sticker exports, Open externally, Reload, ID).
     widgets::menu_separator(ui, &palette);
     let more_label = crate::i18n::gettext(view.locale, "More actions");
-    egui::containers::menu::SubMenuButton::new(more_label.as_ref())
-        .config(
-            egui::containers::menu::MenuConfig::new()
-                .style(egui::style::StyleModifier::default()),
-        )
-        .ui(ui, |ui| {
-            ui.set_min_width(210.0);
-            if !matches!(origin, MenuOrigin::List)
-                && message.private_reply_recipient().is_some()
-                && widgets::menu_item(
-                    ui,
-                    &palette,
-                    Some(Icon::Reply),
-                    &crate::i18n::gettext(view.locale, "Reply privately"),
-                )
-            {
-                actions.push(Action::ReplyPrivately {
-                    chat: chat.clone(),
-                    message: message.id.clone(),
-                });
-                ui.close();
-            }
+    let copy_excerpt_lbl = crate::i18n::gettext(view.locale, "Copy excerpt…");
+    let translate_lbl = crate::i18n::gettext(view.locale, "Translate message");
+    let remind_lbl = crate::i18n::gettext(view.locale, "Remind me");
+    let fwd_voice_lbl = crate::i18n::gettext(view.locale, "Forward as recorded voice note…");
+    let reload_lbl = crate::i18n::gettext(view.locale, "Reload earlier messages");
+    let copy_id_lbl = crate::i18n::gettext(view.locale, "Copy message ID");
+    let open_ext_lbl = if matches!(message.content, Content::Video { gif: false, .. }) {
+        crate::i18n::gettext(view.locale, "Open in system player")
+    } else {
+        crate::i18n::gettext(view.locale, "Open externally")
+    };
+    let show_folder_lbl = crate::i18n::gettext(view.locale, "Show in folder");
+    let more_items = [
+        copy_excerpt_lbl.as_ref(),
+        translate_lbl.as_ref(),
+        remind_lbl.as_ref(),
+        fwd_voice_lbl.as_ref(),
+        open_ext_lbl.as_ref(),
+        show_folder_lbl.as_ref(),
+        reload_lbl.as_ref(),
+        copy_id_lbl.as_ref(),
+    ];
+    widgets::submenu(
+        ui,
+        &palette,
+        Icon::Ellipsis,
+        more_label.as_ref(),
+        &more_items,
+        |ui| {
             if let Some(plain) = &copy_plain {
-                if widgets::menu_item(
-                    ui,
-                    &palette,
-                    Some(Icon::FileText),
-                    &crate::i18n::gettext(view.locale, "Copy excerpt…"),
-                ) {
+                if widgets::menu_item(ui, &palette, Some(Icon::FileText), copy_excerpt_lbl.as_ref())
+                {
                     actions.push(Action::ShowDialog(Dialog::GbSelectText(plain.clone())));
                     ui.close();
                 }
                 if view.gb_translator_enabled
                     && !plain.trim().is_empty()
-                    && widgets::menu_item(
-                        ui,
-                        &palette,
-                        Some(Icon::Info),
-                        &crate::i18n::gettext(view.locale, "Translate message"),
-                    )
+                    && widgets::menu_item(ui, &palette, Some(Icon::Info), translate_lbl.as_ref())
                 {
                     actions.push(Action::GbTranslateMessage {
                         chat: chat.clone(),
@@ -8428,38 +8451,36 @@ fn context_menu(
             if !matches!(message.content, Content::Revoked) {
                 let preview =
                     copyable_text(&message.content).unwrap_or_else(|| message.content.summary());
-                let remind_label = crate::i18n::gettext(view.locale, "Remind me");
-                egui::containers::menu::SubMenuButton::new(remind_label.as_ref()).ui(ui, |ui| {
-                    ui.set_min_width(170.0);
-                    for (raw_label, secs) in [
-                        ("Remind in 15 min", 15 * 60),
-                        ("Remind in 1 hour", 60 * 60),
-                        ("Remind tomorrow", 24 * 60 * 60),
-                    ] {
-                        if widgets::menu_item(
-                            ui,
-                            &palette,
-                            Some(Icon::Clock),
-                            &crate::i18n::gettext(view.locale, raw_label),
-                        ) {
-                            actions.push(Action::GbAddReminder {
-                                chat: chat.clone(),
-                                message_id: message.id.clone(),
-                                preview: preview.clone(),
-                                delay_secs: secs,
-                            });
-                            ui.close();
-                        }
-                    }
-                });
-            }
-            if matches!(message.content, Content::Audio { .. })
-                && widgets::menu_item(
+                let r15 = crate::i18n::gettext(view.locale, "Remind in 15 min");
+                let r1h = crate::i18n::gettext(view.locale, "Remind in 1 hour");
+                let r1d = crate::i18n::gettext(view.locale, "Remind tomorrow");
+                widgets::submenu(
                     ui,
                     &palette,
-                    Some(Icon::Mic),
-                    &crate::i18n::gettext(view.locale, "Forward as recorded voice note…"),
-                )
+                    Icon::Clock,
+                    remind_lbl.as_ref(),
+                    &[r15.as_ref(), r1h.as_ref(), r1d.as_ref()],
+                    |ui| {
+                        for (label, secs) in [
+                            (r15.as_ref(), 15 * 60),
+                            (r1h.as_ref(), 60 * 60),
+                            (r1d.as_ref(), 24 * 60 * 60),
+                        ] {
+                            if widgets::menu_item(ui, &palette, Some(Icon::Clock), label) {
+                                actions.push(Action::GbAddReminder {
+                                    chat: chat.clone(),
+                                    message_id: message.id.clone(),
+                                    preview: preview.clone(),
+                                    delay_secs: secs,
+                                });
+                                ui.close();
+                            }
+                        }
+                    },
+                );
+            }
+            if matches!(message.content, Content::Audio { .. })
+                && widgets::menu_item(ui, &palette, Some(Icon::Mic), fwd_voice_lbl.as_ref())
             {
                 actions.push(Action::GbForwardAudioAsVoice {
                     chat: chat.clone(),
@@ -8511,12 +8532,8 @@ fn context_menu(
             if let Some(media) = message.content.media()
                 && let Some(path) = &media.path
             {
-                let open = if matches!(message.content, Content::Video { gif: false, .. }) {
-                    crate::i18n::gettext(view.locale, "Open in system player")
-                } else {
-                    crate::i18n::gettext(view.locale, "Open externally")
-                };
-                if widgets::menu_item(ui, &palette, Some(Icon::ExternalLink), &open) {
+                if widgets::menu_item(ui, &palette, Some(Icon::ExternalLink), open_ext_lbl.as_ref())
+                {
                     actions.push(Action::OpenFile(path.clone()));
                     ui.close();
                 }
@@ -8525,7 +8542,7 @@ fn context_menu(
                         ui,
                         &palette,
                         Some(Icon::FileText),
-                        &crate::i18n::gettext(view.locale, "Show in folder"),
+                        show_folder_lbl.as_ref(),
                     )
                 {
                     actions.push(Action::OpenFolder(folder.to_path_buf()));
@@ -8533,25 +8550,11 @@ fn context_menu(
                 }
             }
             widgets::menu_separator(ui, &palette);
-            if has_message_info(message)
-                && widgets::menu_item(
-                    ui,
-                    &palette,
-                    Some(Icon::Info),
-                    &crate::i18n::gettext(view.locale, "Message info"),
-                )
-            {
-                actions.push(Action::ShowDialog(Dialog::MessageInfo {
-                    chat: chat.clone(),
-                    message: message.id.clone(),
-                }));
-                ui.close();
-            }
             if widgets::menu_item_enabled(
                 ui,
                 &palette,
                 Some(Icon::Refresh),
-                &crate::i18n::gettext(view.locale, "Reload earlier messages"),
+                reload_lbl.as_ref(),
                 view.connected && !matches!(message.status, Delivery::Pending | Delivery::Failed),
             ) {
                 actions.push(Action::ReloadHistory {
@@ -8560,16 +8563,12 @@ fn context_menu(
                 });
                 ui.close();
             }
-            if widgets::menu_item(
-                ui,
-                &palette,
-                Some(Icon::Copy),
-                &crate::i18n::gettext(view.locale, "Copy message ID"),
-            ) {
+            if widgets::menu_item(ui, &palette, Some(Icon::Copy), copy_id_lbl.as_ref()) {
                 actions.push(Action::CopyText(message.id.clone()));
                 ui.close();
             }
-        });
+        },
+    );
 
     // Destructive actions cleanly separated at the bottom.
     widgets::menu_separator(ui, &palette);

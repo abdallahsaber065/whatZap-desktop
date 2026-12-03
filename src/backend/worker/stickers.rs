@@ -981,7 +981,7 @@ impl Worker {
         let Some(client) = self.client.clone() else {
             if manual {
                 self.emit(Event::Error(
-                    "Conecte-se ao WhatsApp para sincronizar suas figurinhas.".to_owned(),
+                    "Connect to WhatsApp to sync your stickers.".to_owned(),
                 ));
             }
             return;
@@ -989,7 +989,7 @@ impl Worker {
         if !matches!(self.status, LinkStatus::Connected) {
             if manual {
                 self.emit(Event::Error(
-                    "Aguarde a conexão com o WhatsApp para sincronizar as figurinhas.".to_owned(),
+                    "Wait for WhatsApp to connect before syncing stickers.".to_owned(),
                 ));
             }
             return;
@@ -1052,7 +1052,7 @@ impl Worker {
             if complete {
                 if pending_favs > 0 || self.picker_downloads() > 0 {
                     self.emit(Event::Info(format!(
-                        "Sincronização iniciada: baixando figurinhas do celular ({fav_count} favoritas locais)."
+                        "Sync started: downloading stickers from your phone ({fav_count} local favorites)."
                     )));
                 } else {
                     self.emit(Event::Info(format!(
@@ -1061,7 +1061,7 @@ impl Worker {
                 }
             } else {
                 self.emit(Event::Error(
-                    "Não foi possível sincronizar todas as figurinhas agora. Tente novamente em instantes.".to_owned(),
+                    "Could not sync all stickers right now. Try again shortly.".to_owned(),
                 ));
             }
         }

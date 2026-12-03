@@ -189,7 +189,15 @@ fn handle_shortcuts(
                 pdf.fit_mode = FitMode::FitWidth;
             }
             if !text_editing {
-                if input.consume_key(Modifiers::NONE, Key::R) {
+                if input.consume_key(Modifiers::COMMAND, Key::C) && !pdf.selected_text.is_empty() {
+                    actions.push(Action::CopyText(pdf.selected_text.clone()));
+                } else if input.consume_key(Modifiers::COMMAND, Key::A) {
+                    pdf.select_all_on_page(pdf.current_page);
+                } else if input.consume_key(Modifiers::NONE, Key::F3) {
+                    pdf.next_search_hit();
+                } else if input.consume_key(Modifiers::SHIFT, Key::F3) {
+                    pdf.prev_search_hit();
+                } else if input.consume_key(Modifiers::NONE, Key::R) {
                     pdf.rotate_cw();
                 } else if input.consume_key(Modifiers::SHIFT, Key::R) {
                     pdf.rotate_ccw();
@@ -763,9 +771,10 @@ fn draw_pdf_search_bar(ui: &mut egui::Ui, pdf: &mut PdfDocState, palette: &Palet
             edit.request_focus();
         }
         if pdf.search_query != pdf.last_searched_query {
+            pdf.ensure_text_extraction();
             pdf.recompute_search();
-            if let Some(first) = pdf.search_hits.first() {
-                pdf.jump_to_page(first.page);
+            if !pdf.search_hits.is_empty() {
+                pdf.jump_to_hit(0);
             }
         }
         if edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
@@ -998,6 +1007,10 @@ fn draw_pdf_stage(
 
     egui::ScrollArea::both()
         .id_salt("pdf-pages-scroll")
+        .scroll_source(
+            egui::scroll_area::ScrollSource::MOUSE_WHEEL
+                | egui::scroll_area::ScrollSource::SCROLL_BAR,
+        )
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let pages_to_draw: Vec<usize> = match pdf.layout_mode {
@@ -1017,7 +1030,13 @@ fn draw_pdf_stage(
                     let (page_rect, resp) =
                         ui.allocate_exact_size(display_size, Sense::click_and_drag());
 
-                    if pdf.pending_scroll_to_page == Some(page) {
+                    if let Some((hit_page, hit_norm)) = pdf.pending_scroll_to_hit
+                        && hit_page == page
+                    {
+                        let hit_rect = norm_to_screen(page_rect, hit_norm);
+                        ui.scroll_to_rect(hit_rect.expand(60.0), Some(Align::Center));
+                        pdf.pending_scroll_to_hit = None;
+                    } else if pdf.pending_scroll_to_page == Some(page) {
                         ui.scroll_to_rect(page_rect, Some(Align::TOP));
                         pdf.pending_scroll_to_page = None;
                     }
@@ -1033,11 +1052,11 @@ fn draw_pdf_stage(
                     }
 
                     if ui.is_rect_visible(page_rect) {
-                        // Subtle drop shadow + crisp paper sheet.
+                        // Subtle browser-style drop shadow + crisp paper sheet.
                         ui.painter().rect_filled(
                             page_rect.translate(vec2(0.0, 3.0)),
                             CornerRadius::same(4),
-                            Color32::from_black_alpha(65),
+                            Color32::from_black_alpha(75),
                         );
                         let paper_tint = if pdf.dark_paper {
                             Color32::from_rgb(0xd4, 0xd8, 0xdc)
@@ -1066,47 +1085,55 @@ fn draw_pdf_stage(
                             );
                         }
 
-                        // Paint search highlights on this page (unrotated coordinates).
+                        // Paint exact search match highlights & reading-order text selection.
                         if pdf.rotation == 0 {
                             for (idx, hit) in pdf.search_hits.iter().enumerate() {
                                 if hit.page != page {
                                     continue;
                                 }
-                                let r = norm_to_screen(page_rect, hit.rect_norm);
-                                let fill = if idx == pdf.active_hit {
-                                    Color32::from_rgba_unmultiplied(0xff, 0x99, 0x00, 130)
+                                let r = norm_to_screen(page_rect, hit.rect_norm).expand(1.5);
+                                if idx == pdf.active_hit {
+                                    ui.painter().rect_filled(
+                                        r,
+                                        CornerRadius::same(2),
+                                        Color32::from_rgba_unmultiplied(0xff, 0x8c, 0x00, 150),
+                                    );
+                                    ui.painter().rect_stroke(
+                                        r,
+                                        CornerRadius::same(2),
+                                        Stroke::new(1.2, Color32::from_rgb(0xff, 0x6d, 0x00)),
+                                        egui::StrokeKind::Outside,
+                                    );
                                 } else {
-                                    Color32::from_rgba_unmultiplied(0xff, 0xe1, 0x35, 95)
-                                };
-                                ui.painter().rect_filled(r, CornerRadius::same(2), fill);
+                                    ui.painter().rect_filled(
+                                        r,
+                                        CornerRadius::same(2),
+                                        Color32::from_rgba_unmultiplied(0xff, 0xe1, 0x35, 115),
+                                    );
+                                }
                             }
 
-                            // Paint drag-to-select highlight box + matched spans.
-                            if let Some((sel_page, a, b)) = pdf.selection
-                                && sel_page == page
-                            {
-                                let sr = norm_to_screen(
-                                    page_rect,
-                                    [
-                                        a[0].min(b[0]),
-                                        a[1].min(b[1]),
-                                        a[0].max(b[0]),
-                                        a[1].max(b[1]),
-                                    ],
-                                );
+                            // Browser-style translucent blue per-line text selection highlight.
+                            for &(sel_page, sel_rect) in &pdf.selected_rects {
+                                if sel_page != page {
+                                    continue;
+                                }
+                                let sr = norm_to_screen(page_rect, sel_rect);
                                 ui.painter().rect_filled(
                                     sr,
                                     CornerRadius::same(2),
-                                    palette.accent.gamma_multiply(0.24),
+                                    Color32::from_rgba_unmultiplied(0x3b, 0x82, 0xf6, 95),
                                 );
                             }
 
-                            // Handle clickable links on this page.
+                            // Hover cursor: pointer over links, I-beam over selectable text.
+                            let pointer = resp.hover_pos();
+                            let mut over_link = false;
                             if let Some(page_links) = pdf.links.get(page) {
-                                let pointer = resp.hover_pos();
                                 for link in page_links {
                                     let lr = norm_to_screen(page_rect, link.rect_norm);
                                     if pointer.is_some_and(|p| lr.contains(p)) {
+                                        over_link = true;
                                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                                         ui.painter().rect_filled(
                                             lr,
@@ -1119,18 +1146,30 @@ fn draw_pdf_stage(
                                     }
                                 }
                             }
+                            if !over_link
+                                && let Some(p) = pointer
+                                && pdf.hit_test_text(page, screen_to_norm(page_rect, p))
+                            {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+                            }
                         }
                     }
 
-                    // Drag-to-select text on unrotated pages.
+                    // Native text selection: double-click word, drag in reading order, right-click Copy.
                     if pdf.rotation == 0 {
-                        if resp.drag_started()
+                        if resp.double_clicked()
+                            && let Some(pos) = resp.interact_pointer_pos()
+                        {
+                            pdf.ensure_text_extraction();
+                            pdf.select_word_at(page, screen_to_norm(page_rect, pos));
+                        } else if resp.drag_started_by(egui::PointerButton::Primary)
                             && let Some(pos) = resp.interact_pointer_pos()
                         {
                             let n = screen_to_norm(page_rect, pos);
                             pdf.selection = Some((page, n, n));
                             pdf.ensure_text_extraction();
-                        } else if resp.dragged()
+                            pdf.update_selection_text();
+                        } else if resp.dragged_by(egui::PointerButton::Primary)
                             && let Some(pos) = resp.interact_pointer_pos()
                             && let Some((sp, start, _)) = pdf.selection
                             && sp == page
@@ -1139,9 +1178,35 @@ fn draw_pdf_stage(
                             pdf.selection = Some((page, start, n));
                             pdf.update_selection_text();
                         } else if resp.clicked() && link_action.is_none() {
-                            pdf.selection = None;
-                            pdf.selected_text.clear();
+                            pdf.clear_selection();
                         }
+
+                        // Right-click browser context menu on the page.
+                        egui::Popup::context_menu(&resp)
+                            .width(190.0)
+                            .frame(widgets::menu_frame(palette))
+                            .show(|ui| {
+                                if widgets::menu_item_enabled(
+                                    ui,
+                                    palette,
+                                    Some(Icon::Copy),
+                                    "Copy",
+                                    !pdf.selected_text.is_empty(),
+                                ) {
+                                    actions.push(Action::CopyText(pdf.selected_text.clone()));
+                                    ui.close();
+                                }
+                                if widgets::menu_item(
+                                    ui,
+                                    palette,
+                                    Some(Icon::FileText),
+                                    "Select all on page",
+                                ) {
+                                    pdf.ensure_text_extraction();
+                                    pdf.select_all_on_page(page);
+                                    ui.close();
+                                }
+                            });
                     }
 
                     ui.add_space(PAGE_GAP);

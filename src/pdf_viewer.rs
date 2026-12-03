@@ -13,7 +13,7 @@ use egui::{ColorImage, TextureHandle, TextureOptions};
 use hayro::kurbo::{Affine, BezPath, Point, Rect};
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
-use hayro_interpret::font::GlyphRun;
+use hayro_interpret::font::{Glyph, GlyphRun};
 use hayro_interpret::hayro_syntax::object::{
     Array, Dict, MaybeRef, Name, Object, ObjectIdentifier, Rect as PdfRect, String as PdfString,
 };
@@ -270,11 +270,14 @@ pub struct PdfLink {
     pub target: PdfLinkTarget,
 }
 
-/// Extracted text span on a PDF page, in normalized `[0..1]` top-left coordinates.
+/// Extracted text span on a PDF page, in normalized `[0..1]` top-left coordinates,
+/// with per-character bounding boxes for exact browser-like search highlights & selection.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PdfTextSpan {
     pub text: String,
     pub rect_norm: [f32; 4],
+    /// Normalized `[x0, y0, x1, y1]` box for each `char` in `text`.
+    pub char_rects: Vec<[f32; 4]>,
 }
 
 /// One search hit located on a specific PDF page.
@@ -372,6 +375,8 @@ pub struct PdfDocState {
 
     pub current_page: usize,
     pub pending_scroll_to_page: Option<usize>,
+    /// Scrolls directly to a specific search match `(page, rect_norm)` centered in viewport.
+    pub pending_scroll_to_hit: Option<(usize, [f32; 4])>,
     pub page_jump_text: String,
     pub fit_mode: FitMode,
     pub effective_zoom: f32,
@@ -393,6 +398,8 @@ pub struct PdfDocState {
 
     /// Drag-to-select state on a page: `(page_index, start_norm, end_norm)`.
     pub selection: Option<(usize, [f32; 2], [f32; 2])>,
+    /// Per-line tight normalized highlight rects for the active selection.
+    pub selected_rects: Vec<(usize, [f32; 4])>,
     pub selected_text: String,
 
     /// Rendered full pages keyed by page index (holds most recent texture for
@@ -522,6 +529,7 @@ impl PdfDocState {
             text_extraction_started: false,
             current_page: 0,
             pending_scroll_to_page: None,
+            pending_scroll_to_hit: None,
             page_jump_text: "1".to_owned(),
             fit_mode: FitMode::FitWidth,
             effective_zoom: 1.0,
@@ -538,6 +546,7 @@ impl PdfDocState {
             active_hit: 0,
             password_input: String::new(),
             selection: None,
+            selected_rects: Vec::new(),
             selected_text: String::new(),
             page_textures: HashMap::new(),
             page_lru: VecDeque::new(),
@@ -570,16 +579,20 @@ impl PdfDocState {
         let _ = self.cmd_tx.send(WorkerCommand::Unlock(password));
     }
 
+    pub fn clear_selection(&mut self) {
+        self.selection = None;
+        self.selected_rects.clear();
+        self.selected_text.clear();
+    }
+
     pub fn rotate_cw(&mut self) {
         self.rotation = (self.rotation + 90) % 360;
-        self.selection = None;
-        self.selected_text.clear();
+        self.clear_selection();
     }
 
     pub fn rotate_ccw(&mut self) {
         self.rotation = (self.rotation + 270) % 360;
-        self.selection = None;
-        self.selected_text.clear();
+        self.clear_selection();
     }
 
     pub fn zoom_in(&mut self) {
@@ -600,6 +613,17 @@ impl PdfDocState {
         self.current_page = clamped;
         self.page_jump_text = (clamped + 1).to_string();
         self.pending_scroll_to_page = Some(clamped);
+    }
+
+    pub fn jump_to_hit(&mut self, hit_index: usize) {
+        let Some(hit) = self.search_hits.get(hit_index).cloned() else {
+            return;
+        };
+        self.active_hit = hit_index;
+        self.current_page = hit.page;
+        self.page_jump_text = (hit.page + 1).to_string();
+        self.pending_scroll_to_page = None;
+        self.pending_scroll_to_hit = Some((hit.page, hit.rect_norm));
     }
 
     pub fn ensure_text_extraction(&mut self) {
@@ -643,26 +667,55 @@ impl PdfDocState {
         let _ = self.cmd_tx.send(WorkerCommand::RenderThumb { page });
     }
 
-    /// Recomputes search matches against extracted page text.
+    /// Recomputes all substring search matches across extracted page text with
+    /// exact per-character highlight boxes (matching browser PDF viewers).
     pub fn recompute_search(&mut self) {
-        let needle = self.search_query.trim().to_lowercase();
+        let needle: Vec<char> = self
+            .search_query
+            .trim()
+            .to_lowercase()
+            .chars()
+            .collect();
         self.last_searched_query = self.search_query.clone();
         self.search_hits.clear();
         self.active_hit = 0;
         if needle.is_empty() {
             return;
         }
+        let nlen = needle.len();
         for page in 0..self.page_sizes.len() {
             let Some(spans) = self.text_pages.get(&page) else {
                 continue;
             };
             for (span_index, span) in spans.iter().enumerate() {
-                if span.text.to_lowercase().contains(&needle) {
-                    self.search_hits.push(PdfSearchHit {
-                        page,
-                        span_index,
-                        rect_norm: span.rect_norm,
-                    });
+                // Build (lowercase_char, original_char_index) mapping so multi-char
+                // Unicode lowercasing still maps back cleanly to `char_rects`.
+                let mut lower_chars: Vec<(char, usize)> = Vec::with_capacity(span.text.len());
+                for (orig_idx, ch) in span.text.chars().enumerate() {
+                    for lc in ch.to_lowercase() {
+                        lower_chars.push((lc, orig_idx));
+                    }
+                }
+                if lower_chars.len() < nlen {
+                    continue;
+                }
+                let mut i = 0;
+                while i + nlen <= lower_chars.len() {
+                    let matched = (0..nlen).all(|k| lower_chars[i + k].0 == needle[k]);
+                    if matched {
+                        let start_ci = lower_chars[i].1;
+                        let end_ci = lower_chars[i + nlen - 1].1;
+                        let rect = union_char_rects(&span.char_rects, start_ci, end_ci)
+                            .unwrap_or(span.rect_norm);
+                        self.search_hits.push(PdfSearchHit {
+                            page,
+                            span_index,
+                            rect_norm: rect,
+                        });
+                        i += nlen;
+                    } else {
+                        i += 1;
+                    }
                 }
             }
         }
@@ -672,48 +725,159 @@ impl PdfDocState {
         if self.search_hits.is_empty() {
             return;
         }
-        self.active_hit = (self.active_hit + 1) % self.search_hits.len();
-        let page = self.search_hits[self.active_hit].page;
-        self.jump_to_page(page);
+        let next = (self.active_hit + 1) % self.search_hits.len();
+        self.jump_to_hit(next);
     }
 
     pub fn prev_search_hit(&mut self) {
         if self.search_hits.is_empty() {
             return;
         }
-        self.active_hit = if self.active_hit == 0 {
+        let prev = if self.active_hit == 0 {
             self.search_hits.len() - 1
         } else {
             self.active_hit - 1
         };
-        let page = self.search_hits[self.active_hit].page;
-        self.jump_to_page(page);
+        self.jump_to_hit(prev);
     }
 
-    /// Extracts all text spans overlapping the normalized drag selection box on `page`.
+    /// Returns `true` if `pos_norm` hovers over any extracted text span on `page`.
+    pub fn hit_test_text(&self, page: usize, pos_norm: [f32; 2]) -> bool {
+        let Some(spans) = self.text_pages.get(&page) else {
+            return false;
+        };
+        spans.iter().any(|s| {
+            let [x0, y0, x1, y1] = s.rect_norm;
+            pos_norm[0] >= x0 - 0.004
+                && pos_norm[0] <= x1 + 0.004
+                && pos_norm[1] >= y0 - 0.004
+                && pos_norm[1] <= y1 + 0.004
+        })
+    }
+
+    /// Double-click helper: selects the whole word under `pos_norm` on `page`.
+    pub fn select_word_at(&mut self, page: usize, pos_norm: [f32; 2]) {
+        self.clear_selection();
+        let Some(spans) = self.text_pages.get(&page) else {
+            return;
+        };
+        for span in spans {
+            let [sx0, sy0, sx1, sy1] = span.rect_norm;
+            if pos_norm[1] < sy0 - 0.006 || pos_norm[1] > sy1 + 0.006 {
+                continue;
+            }
+            if pos_norm[0] < sx0 - 0.008 || pos_norm[0] > sx1 + 0.008 {
+                continue;
+            }
+            let chars: Vec<char> = span.text.chars().collect();
+            if chars.is_empty() || chars.len() != span.char_rects.len() {
+                continue;
+            }
+            // Find nearest character to pos_norm[0].
+            let mut best_idx = 0usize;
+            let mut best_dist = f32::INFINITY;
+            for (i, r) in span.char_rects.iter().enumerate() {
+                let cx = (r[0] + r[2]) * 0.5;
+                let d = (cx - pos_norm[0]).abs();
+                if d < best_dist {
+                    best_dist = d;
+                    best_idx = i;
+                }
+            }
+            let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+            let mut start = best_idx;
+            let mut end = best_idx;
+            if is_word(chars[best_idx]) {
+                while start > 0 && is_word(chars[start - 1]) {
+                    start -= 1;
+                }
+                while end + 1 < chars.len() && is_word(chars[end + 1]) {
+                    end += 1;
+                }
+            }
+            if let Some(rect) = union_char_rects(&span.char_rects, start, end) {
+                self.selection = Some((page, [rect[0], rect[1]], [rect[2], rect[3]]));
+                self.selected_rects.push((page, rect));
+                self.selected_text = chars[start..=end].iter().collect();
+                return;
+            }
+        }
+    }
+
+    /// Selects every extracted text line on `page` (`Ctrl+A`).
+    pub fn select_all_on_page(&mut self, page: usize) {
+        self.clear_selection();
+        let Some(spans) = self.text_pages.get(&page) else {
+            return;
+        };
+        let mut lines = Vec::new();
+        for span in spans {
+            let t = span.text.trim();
+            if !t.is_empty() {
+                lines.push(t.to_owned());
+                self.selected_rects.push((page, span.rect_norm));
+            }
+        }
+        self.selected_text = lines.join("\n");
+    }
+
+    /// Computes native browser-like reading-order text selection from anchor `a`
+    /// to focus `b` on `page`, producing exact per-line highlight boxes and clean text.
     pub fn update_selection_text(&mut self) {
         self.selected_text.clear();
+        self.selected_rects.clear();
         let Some((page, a, b)) = self.selection else {
             return;
         };
         let Some(spans) = self.text_pages.get(&page) else {
             return;
         };
-        let min_x = a[0].min(b[0]);
-        let max_x = a[0].max(b[0]);
-        let min_y = a[1].min(b[1]);
-        let max_y = a[1].max(b[1]);
-        let mut parts = Vec::new();
-        for span in spans {
-            let [sx0, sy0, sx1, sy1] = span.rect_norm;
-            if sx1 >= min_x && sx0 <= max_x && sy1 >= min_y && sy0 <= max_y {
-                let t = span.text.trim();
-                if !t.is_empty() {
-                    parts.push(t);
-                }
+        // Find nearest (span_index, char_index) for start & end points.
+        let Some((s0, c0)) = nearest_char_in_spans(spans, a) else {
+            return;
+        };
+        let Some((s1, c1)) = nearest_char_in_spans(spans, b) else {
+            return;
+        };
+        let ((start_s, start_c), (end_s, end_c)) = if (s0, c0) <= (s1, c1) {
+            ((s0, c0), (s1, c1))
+        } else {
+            ((s1, c1), (s0, c0))
+        };
+
+        let mut lines: Vec<String> = Vec::new();
+        for s_idx in start_s..=end_s {
+            let Some(span) = spans.get(s_idx) else {
+                continue;
+            };
+            let chars: Vec<char> = span.text.chars().collect();
+            if chars.is_empty() {
+                continue;
+            }
+            let from = if s_idx == start_s {
+                start_c.min(chars.len() - 1)
+            } else {
+                0
+            };
+            let to = if s_idx == end_s {
+                end_c.min(chars.len() - 1)
+            } else {
+                chars.len() - 1
+            };
+            if from > to {
+                continue;
+            }
+            let slice: String = chars[from..=to].iter().collect();
+            if !slice.is_empty() {
+                lines.push(slice);
+            }
+            if let Some(rect) = union_char_rects(&span.char_rects, from, to) {
+                self.selected_rects.push((page, rect));
+            } else {
+                self.selected_rects.push((page, span.rect_norm));
             }
         }
-        self.selected_text = parts.join(" ");
+        self.selected_text = lines.join("\n").trim().to_owned();
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) {
@@ -806,9 +970,57 @@ impl PdfDocState {
             }
         }
         if new_text && !self.search_query.trim().is_empty() {
+            let had_hits = !self.search_hits.is_empty();
+            let prev_active = self.active_hit;
             self.recompute_search();
+            if !had_hits && !self.search_hits.is_empty() {
+                self.jump_to_hit(0);
+            } else if !self.search_hits.is_empty() {
+                self.active_hit = prev_active.min(self.search_hits.len() - 1);
+            }
         }
     }
+}
+
+fn union_char_rects(char_rects: &[[f32; 4]], start: usize, end: usize) -> Option<[f32; 4]> {
+    if char_rects.is_empty() || start >= char_rects.len() {
+        return None;
+    }
+    let last = end.min(char_rects.len() - 1);
+    let mut r = char_rects[start];
+    for c in &char_rects[start + 1..=last] {
+        r[0] = r[0].min(c[0]);
+        r[1] = r[1].min(c[1]);
+        r[2] = r[2].max(c[2]);
+        r[3] = r[3].max(c[3]);
+    }
+    Some(r)
+}
+
+fn nearest_char_in_spans(spans: &[PdfTextSpan], pos: [f32; 2]) -> Option<(usize, usize)> {
+    let mut best: Option<(usize, usize, f32)> = None;
+    for (s_idx, span) in spans.iter().enumerate() {
+        for (c_idx, r) in span.char_rects.iter().enumerate() {
+            let cy = (r[1] + r[3]) * 0.5;
+            let cx = (r[0] + r[2]) * 0.5;
+            // Weight vertical distance strongly so dragging along a line stays on that line.
+            let dy = if pos[1] >= r[1] && pos[1] <= r[3] {
+                0.0
+            } else {
+                (pos[1] - cy).abs()
+            };
+            let dx = if pos[0] >= r[0] && pos[0] <= r[2] {
+                0.0
+            } else {
+                (pos[0] - cx).abs()
+            };
+            let dist = dy * 6.0 + dx;
+            if best.is_none_or(|(_, _, bd)| dist < bd) {
+                best = Some((s_idx, c_idx, dist));
+            }
+        }
+    }
+    best.map(|(s, c, _)| (s, c))
 }
 
 fn pdf_worker_loop(
@@ -1195,10 +1407,15 @@ pub fn ensure_pdf_thumb_on_disk(cache_dir: &Path, pdf_path: &Path) -> Option<Pat
 // Text layer extraction via custom hayro_interpret::Device
 // ---------------------------------------------------------------------------
 
+struct RawGlyph {
+    text: String,
+    rect_norm: [f32; 4],
+}
+
 struct TextExtractor {
     page_w: f64,
     page_h: f64,
-    spans: Vec<PdfTextSpan>,
+    glyphs: Vec<RawGlyph>,
 }
 
 impl TextExtractor {
@@ -1206,8 +1423,89 @@ impl TextExtractor {
         Self {
             page_w: f64::from(page_w).max(1.0),
             page_h: f64::from(page_h).max(1.0),
-            spans: Vec::new(),
+            glyphs: Vec::new(),
         }
+    }
+
+    fn finish(mut self) -> Vec<PdfTextSpan> {
+        if self.glyphs.is_empty() {
+            return Vec::new();
+        }
+        // Group glyphs into horizontal lines in reading order (top-to-bottom,
+        // left-to-right within each line) so even PDFs whose content stream
+        // writes fragments out of order search and select smoothly.
+        let mut lines: Vec<Vec<RawGlyph>> = Vec::new();
+        for g in self.glyphs.drain(..) {
+            let cy = (g.rect_norm[1] + g.rect_norm[3]) * 0.5;
+            let gh = (g.rect_norm[3] - g.rect_norm[1]).max(0.006);
+            if let Some(line) = lines.iter_mut().rev().take(6).find(|line| {
+                let first = &line[0];
+                let lcy = (first.rect_norm[1] + first.rect_norm[3]) * 0.5;
+                let lh = (first.rect_norm[3] - first.rect_norm[1]).max(0.006);
+                (cy - lcy).abs() <= gh.max(lh) * 0.55
+            }) {
+                line.push(g);
+            } else {
+                lines.push(vec![g]);
+            }
+        }
+        lines.sort_by(|a, b| {
+            let ay = a[0].rect_norm[1];
+            let by = b[0].rect_norm[1];
+            ay.total_cmp(&by)
+        });
+
+        let mut spans = Vec::with_capacity(lines.len());
+        for mut line in lines {
+            line.sort_by(|a, b| a.rect_norm[0].total_cmp(&b.rect_norm[0]));
+            let mut text = String::new();
+            let mut char_rects: Vec<[f32; 4]> = Vec::new();
+            let mut line_rect = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+
+            for g in line {
+                let gw = (g.rect_norm[2] - g.rect_norm[0]).max(0.002);
+                let gh = (g.rect_norm[3] - g.rect_norm[1]).max(0.005);
+                if let Some(&prev_r) = char_rects.last() {
+                    let gap = g.rect_norm[0] - prev_r[2];
+                    // Insert a word space when horizontal gap exceeds ~28% of line height.
+                    let space_thresh = (gh * 0.24).clamp(0.0025, 0.018);
+                    if gap > space_thresh
+                        && !text.ends_with(' ')
+                        && !g.text.starts_with(' ')
+                    {
+                        text.push(' ');
+                        char_rects.push([
+                            prev_r[2],
+                            prev_r[1].min(g.rect_norm[1]),
+                            g.rect_norm[0].max(prev_r[2] + 0.001),
+                            prev_r[3].max(g.rect_norm[3]),
+                        ]);
+                    }
+                }
+                let chars: Vec<char> = g.text.chars().collect();
+                let n = chars.len().max(1) as f32;
+                for (ci, ch) in chars.into_iter().enumerate() {
+                    let sub_x0 = g.rect_norm[0] + gw * (ci as f32 / n);
+                    let sub_x1 = g.rect_norm[0] + gw * ((ci + 1) as f32 / n);
+                    let cr = [sub_x0, g.rect_norm[1], sub_x1, g.rect_norm[3]];
+                    text.push(ch);
+                    char_rects.push(cr);
+                }
+                line_rect[0] = line_rect[0].min(g.rect_norm[0]);
+                line_rect[1] = line_rect[1].min(g.rect_norm[1]);
+                line_rect[2] = line_rect[2].max(g.rect_norm[2]);
+                line_rect[3] = line_rect[3].max(g.rect_norm[3]);
+            }
+
+            if !text.trim().is_empty() && line_rect[0].is_finite() {
+                spans.push(PdfTextSpan {
+                    text,
+                    rect_norm: line_rect,
+                    char_rects,
+                });
+            }
+        }
+        spans
     }
 }
 
@@ -1225,27 +1523,42 @@ impl<'a> Device<'a> for TextExtractor {
         props: DrawProps<'a>,
         _: &DrawMode,
     ) {
-        let mut text = String::new();
-        let mut min_x = f64::INFINITY;
-        let mut min_y = f64::INFINITY;
-        let mut max_x = f64::NEG_INFINITY;
-        let mut max_y = f64::NEG_INFINITY;
-
         for glyph in glyph_run.glyphs() {
-            let Some(u) = glyph.as_unicode() else {
-                continue;
+            let text = if let Some(u) = glyph.as_unicode() {
+                match u {
+                    hayro_interpret::hayro_cmap::BfString::Char(c) => c.to_string(),
+                    hayro_interpret::hayro_cmap::BfString::String(s) => s,
+                }
+            } else {
+                // Fallback for simple WinAnsi/ASCII fonts lacking a ToUnicode CMap.
+                let code = glyph.char_code();
+                if (0x20..=0x7E).contains(&code) {
+                    char::from(code as u8).to_string()
+                } else {
+                    continue;
+                }
             };
-            match u {
-                hayro_interpret::hayro_cmap::BfString::Char(c) => text.push(c),
-                hayro_interpret::hayro_cmap::BfString::String(s) => text.push_str(&s),
+            if text.is_empty() || text.chars().all(|c| c.is_control()) {
+                continue;
             }
+            // `glyph.transform()` already includes `1.0 / UNITS_PER_EM` (1/1000),
+            // so coordinates in glyph space are in 1000-unit em space!
+            let adv = match &**glyph {
+                Glyph::Outline(g) => g.advance_width().unwrap_or(550.0) as f64,
+                Glyph::Type3(g) => g.advance_width().unwrap_or(550.0) as f64,
+            }
+            .clamp(150.0, 2200.0);
+
             let xform = props.transform * glyph.transform();
-            let adv = 0.6;
-            // In PDF glyph space (scaled by font matrix), baseline is y=0 and ascent ~0.9.
-            let p0 = xform * Point::new(0.0, 0.0);
-            let p1 = xform * Point::new(adv, 0.0);
-            let p2 = xform * Point::new(0.0, 0.9);
-            let p3 = xform * Point::new(adv, 0.9);
+            let p0 = xform * Point::new(0.0, -200.0);
+            let p1 = xform * Point::new(adv, -200.0);
+            let p2 = xform * Point::new(0.0, 850.0);
+            let p3 = xform * Point::new(adv, 850.0);
+
+            let mut min_x = f64::INFINITY;
+            let mut min_y = f64::INFINITY;
+            let mut max_x = f64::NEG_INFINITY;
+            let mut max_y = f64::NEG_INFINITY;
             for p in [p0, p1, p2, p3] {
                 if p.x.is_finite() && p.y.is_finite() {
                     min_x = min_x.min(p.x);
@@ -1254,39 +1567,21 @@ impl<'a> Device<'a> for TextExtractor {
                     max_y = max_y.max(p.y);
                 }
             }
-        }
-
-        if text.trim().is_empty() || !min_x.is_finite() || !max_x.is_finite() {
-            return;
-        }
-        let x0 = (min_x / self.page_w).clamp(0.0, 1.0) as f32;
-        let y0 = (min_y / self.page_h).clamp(0.0, 1.0) as f32;
-        let x1 = (max_x / self.page_w).clamp(0.0, 1.0) as f32;
-        let y1 = (max_y / self.page_h).clamp(0.0, 1.0) as f32;
-        if x1 <= x0 || y1 <= y0 {
-            return;
-        }
-        // Merge consecutive runs on roughly the same horizontal baseline for cleaner search/selection.
-        if let Some(prev) = self.spans.last_mut() {
-            let same_line = (prev.rect_norm[1] - y0).abs() < 0.015
-                && (prev.rect_norm[3] - y1).abs() < 0.015;
-            let gap = x0 - prev.rect_norm[2];
-            if same_line && (-0.01..=0.03).contains(&gap) {
-                if gap > 0.004 && !prev.text.ends_with(' ') && !text.starts_with(' ') {
-                    prev.text.push(' ');
-                }
-                prev.text.push_str(&text);
-                prev.rect_norm[0] = prev.rect_norm[0].min(x0);
-                prev.rect_norm[1] = prev.rect_norm[1].min(y0);
-                prev.rect_norm[2] = prev.rect_norm[2].max(x1);
-                prev.rect_norm[3] = prev.rect_norm[3].max(y1);
-                return;
+            if !min_x.is_finite() || !max_x.is_finite() {
+                continue;
             }
+            let x0 = (min_x / self.page_w).clamp(0.0, 1.0) as f32;
+            let y0 = (min_y / self.page_h).clamp(0.0, 1.0) as f32;
+            let x1 = (max_x / self.page_w).clamp(0.0, 1.0) as f32;
+            let y1 = (max_y / self.page_h).clamp(0.0, 1.0) as f32;
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            self.glyphs.push(RawGlyph {
+                text,
+                rect_norm: [x0, y0, x1, y1],
+            });
         }
-        self.spans.push(PdfTextSpan {
-            text,
-            rect_norm: [x0, y0, x1, y1],
-        });
     }
 }
 
@@ -1307,7 +1602,7 @@ fn extract_page_text<'a>(
     );
     let mut extractor = TextExtractor::new(w, h);
     interpret_page(page, &mut ctx, &mut extractor);
-    extractor.spans
+    extractor.finish()
 }
 
 // ---------------------------------------------------------------------------
@@ -1600,11 +1895,25 @@ mod tests {
         let pdf = Pdf::new(Arc::new(bytes)).expect("parse pdf");
         let page = &pdf.pages()[0];
         let spans = extract_page_text(page, &InterpreterSettings::default());
+        assert!(!spans.is_empty(), "expected extracted spans");
         let joined: String = spans.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
         assert!(
             joined.contains("Hello") && joined.contains("ZapFast"),
             "unexpected extracted text: {joined:?}"
         );
+        // Verify 1000-em glyph boxes produce real visible height & width (not sub-pixel).
+        let span = &spans[0];
+        assert_eq!(span.char_rects.len(), span.text.chars().count());
+        let w = span.rect_norm[2] - span.rect_norm[0];
+        let h = span.rect_norm[3] - span.rect_norm[1];
+        assert!(w > 0.05, "span width too small: {w}");
+        assert!(h > 0.01, "span height too small: {h}");
+        // Verify exact word match box is strictly narrower than the whole line.
+        let z_start = span.text.find("ZapFast").expect("ZapFast in span");
+        let z_end = z_start + "ZapFast".len() - 1;
+        let word_rect = union_char_rects(&span.char_rects, z_start, z_end).unwrap();
+        assert!(word_rect[2] - word_rect[0] < w);
+        assert!(word_rect[0] > span.rect_norm[0]);
     }
 
     #[test]

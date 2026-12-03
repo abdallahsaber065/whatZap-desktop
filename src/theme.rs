@@ -1478,57 +1478,101 @@ pub fn progress(ui: &mut egui::Ui, size: f32, fraction: Option<f32>, color: Colo
     response
 }
 
-/// Truncated single-line text.
+/// Truncated single-line text with automatic Unicode bidi/RTL shaping.
 pub fn text(
     ui: &mut egui::Ui,
     text: impl Into<String>,
     font: egui::FontId,
     color: Color32,
 ) -> Response {
-    ui.add(
-        egui::Label::new(egui::RichText::new(text).font(font).color(color))
-            .truncate()
-            .selectable(false),
-    )
+    let s: String = text.into();
+    if s.chars().any(crate::bidi::is_rtl) {
+        let mut job = egui::text::LayoutJob::simple_singleline(s, font, color);
+        job.wrap = egui::text::TextWrapping {
+            max_width: ui.available_width().max(1.0),
+            max_rows: 1,
+            break_anywhere: true,
+            overflow_character: Some('\u{2026}'),
+        };
+        let galley = crate::bidi::layout_job(ui, job);
+        ui.add(egui::Label::new(galley).selectable(false))
+    } else {
+        ui.add(
+            egui::Label::new(egui::RichText::new(s).font(font).color(color))
+                .truncate()
+                .selectable(false),
+        )
+    }
 }
 
-/// Selectable text label.
+/// Selectable text label with automatic Unicode bidi/RTL shaping.
 pub fn selectable_text(
     ui: &mut egui::Ui,
     text: impl Into<String>,
     font: egui::FontId,
     color: Color32,
 ) -> Response {
-    ui.add(egui::Label::new(egui::RichText::new(text).font(font).color(color)).selectable(true))
+    let s: String = text.into();
+    if s.chars().any(crate::bidi::is_rtl) {
+        let job = egui::text::LayoutJob::simple(s, font, color, ui.available_width().max(1.0));
+        let galley = crate::bidi::layout_job(ui, job);
+        ui.add(egui::Label::new(galley).selectable(true))
+    } else {
+        ui.add(egui::Label::new(egui::RichText::new(s).font(font).color(color)).selectable(true))
+    }
 }
 
-/// Wrapping text label.
+/// Wrapping text label with automatic Unicode bidi/RTL shaping.
 pub fn paragraph(
     ui: &mut egui::Ui,
     text: impl Into<String>,
     font: egui::FontId,
     color: Color32,
 ) -> Response {
-    ui.add(
-        egui::Label::new(egui::RichText::new(text).font(font).color(color))
-            .wrap()
-            .selectable(false),
-    )
+    let s: String = text.into();
+    if s.chars().any(crate::bidi::is_rtl) {
+        let job = egui::text::LayoutJob::simple(s, font, color, ui.available_width().max(1.0));
+        let galley = crate::bidi::layout_job(ui, job);
+        ui.add(egui::Label::new(galley).selectable(false))
+    } else {
+        ui.add(
+            egui::Label::new(egui::RichText::new(s).font(font).color(color))
+                .wrap()
+                .selectable(false),
+        )
+    }
 }
 
-/// Clickable single-line text with a hover underline.
+/// Clickable single-line text with a hover underline and automatic bidi/RTL shaping.
 pub fn link(
     ui: &mut egui::Ui,
     text: impl Into<String>,
     font: egui::FontId,
     color: Color32,
 ) -> Response {
-    let response = ui.add(
-        egui::Label::new(egui::RichText::new(text).font(font).color(color))
-            .truncate()
-            .selectable(false)
-            .sense(Sense::click()),
-    );
+    let s: String = text.into();
+    let response = if s.chars().any(crate::bidi::is_rtl) {
+        let mut job = egui::text::LayoutJob::simple_singleline(s, font, color);
+        job.wrap = egui::text::TextWrapping {
+            max_width: ui.available_width().max(1.0),
+            max_rows: 1,
+            break_anywhere: true,
+            overflow_character: Some('\u{2026}'),
+        };
+        let galley = crate::bidi::layout_job(ui, job);
+        ui.add(
+            egui::Label::new(galley)
+                .selectable(false)
+                .sense(Sense::click()),
+        )
+    } else {
+        ui.add(
+            egui::Label::new(egui::RichText::new(s).font(font).color(color))
+                .truncate()
+                .selectable(false)
+                .sense(Sense::click()),
+        )
+    };
     if response.hovered() {
         let rect = response.rect;
         ui.painter()

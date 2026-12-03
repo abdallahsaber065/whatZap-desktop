@@ -10315,14 +10315,14 @@ impl Worker {
                     use crate::model::StickerSourceKind;
                     let dialog = match kind {
                         StickerSourceKind::Static => rfd::FileDialog::new()
-                            .set_title("Escolher imagem para figurinha estática")
+                            .set_title("Choose image for static sticker")
                             .add_filter("Imagens", &["png", "jpg", "jpeg", "webp", "bmp"]),
                         StickerSourceKind::Animated => rfd::FileDialog::new()
                             .set_title("Escolher GIF ou WebP animado")
                             .add_filter("Imagens animadas", &["gif", "webp"]),
                         StickerSourceKind::Video => rfd::FileDialog::new()
-                            .set_title("Escolher vídeo para figurinha")
-                            .add_filter("Vídeos", &["mp4", "webm", "mov", "mkv", "avi", "m4v"]),
+                            .set_title("Choose video for sticker")
+                            .add_filter("Videos", &["mp4", "webm", "mov", "mkv", "avi", "m4v"]),
                     };
                     let result = match dialog.pick_file() {
                         Some(path) => super::sticker_maker::inspect_media(&path, kind, &cache_dir),
@@ -10427,7 +10427,7 @@ impl Worker {
                 if let Some(local_audio_only) = self.favorite_sticker(&path) {
                     self.emit(Event::StickerAddedToWhatsApp(path));
                     let msg = if local_audio_only {
-                        "Figurinha com áudio salva nos favoritos do ZapFast (sem cópia muda no celular)."
+                        "Audio sticker saved to favorites (without a muted copy on your phone)."
                     } else {
                         "Figurinha adicionada aos seus favoritos do WhatsApp!"
                     };

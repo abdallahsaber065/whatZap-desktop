@@ -1157,7 +1157,7 @@ fn gb_chat_controls(app: &mut App, ui: &mut egui::Ui, shown: &Shown) {
 
 /// The group's members, each opening their own panel. They are sorted once
 /// per change of the chat list or the contacts, not every frame.
-fn members(app: &mut App, ui: &mut egui::Ui, shown: &Shown, window: f32, photo: f32) {
+fn members(app: &mut App, ui: &mut egui::Ui, shown: &Shown, window: f32, _photo: f32) {
     let palette = app.palette;
     let locale = app.locale;
     let id = shown.id.as_str();
@@ -1550,11 +1550,17 @@ fn members(app: &mut App, ui: &mut egui::Ui, shown: &Shown, window: f32, photo: 
 
     let mut chosen: Option<(String, crate::group_admin::MemberChange)> = None;
     let mut toggled_selection: Option<String> = None;
-    // Limit the visible rows because groups can have thousands of members.
-    let row_height = 30.0;
-    let rows = ((window - photo - 300.0) / row_height)
+    // Give the group members list generous room (especially in full-view mode)
+    // while keeping virtualized scrolling smooth for thousand-member groups.
+    let row_height = 38.0;
+    let max_rows = if app.settings.info_full_view {
+        24.0
+    } else {
+        16.0
+    };
+    let rows = ((window * 0.62) / row_height)
         .floor()
-        .clamp(2.0, 8.0);
+        .clamp(6.0, max_rows);
     let mut open = None;
     // `show_rows` reads the spacing from outside its closure.
     ui.spacing_mut().item_spacing.y = 0.0;

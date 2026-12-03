@@ -597,3 +597,529 @@ msgstr "تم التحقق من التحديث — جارٍ التثبيت وإع
 
 msgid "Update v{version} ready — restart to install"
 msgstr "التحديث v{version} جاهز — أعد التشغيل للتثبيت"
+
+# Complete Settings, Chats, Calls, Info, Plus Tools & Files Arabic Localization
+msgid "About"
+msgstr "حول"
+
+msgid "Appearance"
+msgstr "المظهر"
+
+msgid "Add account"
+msgstr "إضافة حساب"
+
+msgid "Add doodles"
+msgstr "إضافة الرسومات الخلفية"
+
+msgid "App lock"
+msgstr "قفل التطبيق"
+
+msgid "Auto"
+msgstr "تلقائي"
+
+msgid "Blocked contacts"
+msgstr "جهات الاتصال المحظورة"
+
+msgid "Change lock"
+msgstr "تغيير القفل"
+
+msgid "Change lock…"
+msgstr "تغيير القفل…"
+
+msgid "Change profile picture"
+msgstr "تغيير صورة الملف الشخصي"
+
+msgid "Change the app lock"
+msgstr "تغيير قفل التطبيق"
+
+msgid "Change…"
+msgstr "تغيير…"
+
+msgid "Choose a file…"
+msgstr "اختيار ملف…"
+
+msgid "Choose image…"
+msgstr "اختيار صورة…"
+
+msgid "Clear"
+msgstr "مسح"
+
+msgid "Clear…"
+msgstr "مسح…"
+
+msgid "Clear chat"
+msgstr "مسح محتوى الدردشة"
+
+msgid "Clear chat?"
+msgstr "هل تريد مسح الدردشة؟"
+
+msgid "Delete chat"
+msgstr "حذف الدردشة"
+
+msgid "Delete chat?"
+msgstr "هل تريد حذف الدردشة؟"
+
+msgid "Custom title bar"
+msgstr "شريط عنوان مخصص"
+
+msgid "Desktop notifications"
+msgstr "إشعارات سطح المكتب"
+
+msgid "Download files automatically"
+msgstr "تنزيل الملفات تلقائياً"
+
+msgid "Download updates automatically"
+msgstr "تنزيل التحديثات تلقائياً"
+
+msgid "Downloads"
+msgstr "التنزيلات"
+
+msgid "Edit your name and About"
+msgstr "تعديل اسمك والنبذة"
+
+msgid "Enter sends"
+msgstr "مفتاح Enter يرسل الرسالة"
+
+msgid "Fetch older history"
+msgstr "جلب السجل الأقدم"
+
+msgid "Font"
+msgstr "الخط"
+
+msgid "GIPHY API key"
+msgstr "مفتاح GIPHY API"
+
+msgid "Hide"
+msgstr "إخفاء"
+
+msgid "How to make a theme"
+msgstr "كيفية إنشاء مظهر مخصص"
+
+msgid "Image"
+msgstr "صورة"
+
+msgid "Images"
+msgstr "الصور"
+
+msgid "Keep chats archived"
+msgstr "إبقاء الدردشات مؤرشفة"
+
+msgid "Keep running when the window closes"
+msgstr "الاستمرار في العمل عند إغلاق النافذة"
+
+msgid "Larger"
+msgstr "أكبر"
+
+msgid "Smaller"
+msgstr "أصغر"
+
+msgid "Limit repeat notifications"
+msgstr "تقليل تكرار الإشعارات"
+
+msgid "Linked device"
+msgstr "جهاز مرتبط"
+
+msgid "Loading your account privacy…"
+msgstr "جارٍ تحميل إعدادات خصوصية حسابك…"
+
+msgid "Lock after"
+msgstr "القفل بعد"
+
+msgid "Lock method"
+msgstr "طريقة القفل"
+
+msgid "Locked chats code"
+msgstr "رمز الدردشات المقفلة"
+
+msgid "Log"
+msgstr "السجل"
+
+msgid "Manage"
+msgstr "إدارة"
+
+msgid "Media cache"
+msgstr "ذاكرة التخزين المؤقت للوسائط"
+
+msgid "Mention sound"
+msgstr "صوت الإشارة"
+
+msgid "Message archive"
+msgstr "أرشيف الرسائل"
+
+msgid "Message sound"
+msgstr "صوت الرسالة"
+
+msgid "New PIN (4–8 digits)"
+msgstr "رمز PIN جديد (4–8 أرقام)"
+
+msgid "Confirm PIN"
+msgstr "تأكيد رمز PIN"
+
+msgid "Current PIN"
+msgstr "رمز PIN الحالي"
+
+msgid "Current password"
+msgstr "كلمة المرور الحالية"
+
+msgid "Current pattern"
+msgstr "النمط الحالي"
+
+msgid "Confirm pattern"
+msgstr "تأكيد النمط"
+
+msgid "New pattern (at least 4 dots)"
+msgstr "نمط جديد (4 نقاط على الأقل)"
+
+msgid "Connect at least 4 dots"
+msgstr "صل 4 نقاط على الأقل"
+
+msgid "No settings match “{query}”."
+msgstr "لا توجد إعدادات تطابق «{query}»."
+
+msgid "Open folder"
+msgstr "فتح المجلد"
+
+msgid "Open themes folder"
+msgstr "فتح مجلد المظاهر"
+
+msgid "Other"
+msgstr "أخرى"
+
+msgid "Pause other media while recording or playing"
+msgstr "إيقاف الوسائط الأخرى مؤقتاً أثناء التسجيل أو التشغيل"
+
+msgid "Play"
+msgstr "تشغيل"
+
+msgid "Play sounds for group messages"
+msgstr "تشغيل الأصوات لرسائل المجموعات"
+
+msgid "Proxy"
+msgstr "الوكيل (Proxy)"
+
+msgid "Remove image"
+msgstr "إزالة الصورة"
+
+msgid "Remove this account"
+msgstr "إزالة هذا الحساب"
+
+msgid "Retry download"
+msgstr "إعادة محاولة التنزيل"
+
+msgid "Secret code"
+msgstr "الرمز السري"
+
+msgid "Send read receipts"
+msgstr "إرسال مؤشرات قراءة الرسائل"
+
+msgid "Set an app lock"
+msgstr "تعيين قفل للتطبيق"
+
+msgid "Set lock…"
+msgstr "تعيين قفل…"
+
+msgid "Show in the menu bar"
+msgstr "إظهار في شريط القوائم"
+
+msgid "Show message content in notifications"
+msgstr "إظهار محتوى الرسالة في الإشعارات"
+
+msgid "Show when you are typing"
+msgstr "إظهار مؤشر الكتابة"
+
+msgid "Source code"
+msgstr "الشيفرة المصدرية"
+
+msgid "Start at login"
+msgstr "البدء عند تسجيل الدخول"
+
+msgid "Starts in the tray, without a window."
+msgstr "يبدأ في شريط المهام دون فتح نافذة."
+
+msgid "Stickers"
+msgstr "الملصقات"
+
+msgid "Storage used"
+msgstr "المساحة المستخدمة"
+
+msgid "System default"
+msgstr "افتراضي النظام"
+
+msgid "Turn off"
+msgstr "إيقاف"
+
+msgid "Turn off…"
+msgstr "إيقاف…"
+
+msgid "Turn on"
+msgstr "تشغيل"
+
+msgid "Unlink this computer"
+msgstr "إلغاء ربط هذا الكمبيوتر"
+
+msgid "Update to {version}"
+msgstr "التحديث إلى {version}"
+
+msgid "Upstream ZapFast"
+msgstr "مشروع ZapFast الأصلي"
+
+msgid "Use default"
+msgstr "استخدام الافتراضي"
+
+msgid "Videos and GIFs"
+msgstr "الفيديوهات وصور GIF"
+
+msgid "Your name"
+msgstr "اسمك"
+
+msgid "Zoom"
+msgstr "التكبير"
+
+msgid "A native WhatsApp client built with Rust, egui, and whatsapp-rust."
+msgstr "تطبيق واتساب أصلي سريع مبني بلغة Rust و egui و whatsapp-rust."
+
+msgid "Click 'Check for updates' to check for new signed releases."
+msgstr "انقر على «التحقق من التحديثات» للبحث عن إصدارات جديدة موقّعة."
+
+msgid "Asks GitHub once a day, sending only the ZapFast version."
+msgstr "يتحقق من GitHub مرة يومياً بإرسال رقم الإصدار فقط."
+
+msgid "Let people see when you read their messages."
+msgstr "السماح للآخرين بمعرفة وقت قراءتك لرسائلهم."
+
+msgid "When off, Ctrl+Enter sends."
+msgstr "عند الإيقاف، يُرسل مفتاح Ctrl+Enter الرسالة."
+
+msgid "When off, a new message brings an archived chat back to the list."
+msgstr "عند الإيقاف، تُعيد أي رسالة جديدة الدردشة المؤرشفة إلى القائمة."
+
+msgid "When off, they say only “New message”."
+msgstr "عند الإيقاف، تعرض الإشعارات «رسالة جديدة» فقط."
+
+# Chat header menu & Plus features
+msgid "Schedule message…"
+msgstr "جدولة رسالة…"
+
+msgid "Notify when online"
+msgstr "تنبيه عند الاتصال"
+
+msgid "Stop online alert"
+msgstr "إيقاف تنبيه الاتصال"
+
+msgid "Chat wallpaper…"
+msgstr "خلفية هذه الدردشة…"
+
+msgid "Download all media"
+msgstr "تنزيل جميع الوسائط"
+
+msgid "Chat privacy…"
+msgstr "خصوصية الدردشة…"
+
+msgid "Show media in this chat"
+msgstr "إظهار الوسائط في هذه الدردشة"
+
+msgid "Hide media in this chat"
+msgstr "إخفاء الوسائط في هذه الدردشة"
+
+msgid "Selective cleanup…"
+msgstr "تنظيف انتقائي…"
+
+msgid "Ghost mode"
+msgstr "وضع الشبح"
+
+msgid "Freeze last seen"
+msgstr "تجميد آخر ظهور"
+
+msgid "Hide second tick"
+msgstr "إخفاء علامة الصح الثانية"
+
+msgid "Anti-delete messages"
+msgstr "منع حذف الرسائل"
+
+msgid "Anti-delete statuses"
+msgstr "منع حذف الحالات"
+
+msgid "Always online"
+msgstr "متصل دائماً"
+
+msgid "Do Not Disturb"
+msgstr "عدم الإزعاج"
+
+msgid "Privacy blur"
+msgstr "تمويه الخصوصية"
+
+msgid "Also blur message text in privacy mode"
+msgstr "تمويه نص الرسائل أيضاً في وضع الخصوصية"
+
+msgid "Auto-reply rules"
+msgstr "قواعد الرد التلقائي"
+
+msgid "Broadcast & bulk send"
+msgstr "رسائل جماعية"
+
+msgid "Bubble corner radius"
+msgstr "استدارة زوايا الفقاعات"
+
+msgid "Built-in message translator"
+msgstr "مترجم الرسائل المدمج"
+
+msgid "Call blocker"
+msgstr "حظر المكالمات"
+
+msgid "Block unknown callers"
+msgstr "حظر المتصلين غير المعروفين"
+
+msgid "Contact online alerts"
+msgstr "تنبيهات اتصال جهات الاتصال"
+
+msgid "Backup & restore…"
+msgstr "النسخ الاحتياطي والاستعادة…"
+
+msgid "Advanced download manager"
+msgstr "مدير التنزيلات المتقدم"
+
+msgid "Auto-download media types"
+msgstr "أنواع الوسائط للتنزيل التلقائي"
+
+# Chat list & Calls
+msgid "8 hours"
+msgstr "8 ساعات"
+
+msgid "1 week"
+msgstr "أسبوع واحد"
+
+msgid "Always"
+msgstr "دائماً"
+
+msgid "Mark as read"
+msgstr "تمييز كمقروءة"
+
+msgid "Mark as unread"
+msgstr "تمييز كغير مقروءة"
+
+msgid "Pin to top"
+msgstr "تثبيت في الأعلى"
+
+msgid "Lock chat"
+msgstr "قفل الدردشة"
+
+msgid "Unlock chat"
+msgstr "إلغاء قفل الدردشة"
+
+msgid "Leave group"
+msgstr "مغادرة المجموعة"
+
+msgid "Leave channel"
+msgstr "مغادرة القناة"
+
+msgid "Copy number"
+msgstr "نسخ الرقم"
+
+msgid "Message yourself"
+msgstr "مراسلة نفسك"
+
+msgid "New call"
+msgstr "مكالمة جديدة"
+
+msgid "Voice call"
+msgstr "مكالمة صوتية"
+
+msgid "Video call"
+msgstr "مكالمة فيديو"
+
+msgid "Missed voice call"
+msgstr "مكالمة صوتية فائتة"
+
+msgid "Missed video call"
+msgstr "مكالمة فيديو فائتة"
+
+msgid "No calls yet"
+msgstr "لا توجد مكالمات بعد"
+
+msgid "No starred messages"
+msgstr "لا توجد رسائل مميزة بنجمة"
+
+msgid "No favorites yet"
+msgstr "لا توجد دردشات مفضلة بعد"
+
+msgid "Search name or number"
+msgstr "ابحث بالاسم أو الرقم"
+
+msgid "Draft:"
+msgstr "مسودة:"
+
+msgid "Info"
+msgstr "معلومات"
+
+msgid "Labels"
+msgstr "التصنيفات"
+
+# Files Overview & PDF Viewer
+msgid "Refresh files"
+msgstr "تحديث الملفات"
+
+msgid "Search files or chats"
+msgstr "ابحث في الملفات أو الدردشات"
+
+msgid "Downloaded"
+msgstr "التي تم تنزيلها"
+
+msgid "Local downloads"
+msgstr "التنزيلات المحلية"
+
+msgid "{downloaded} of {total} files cached ({size})"
+msgstr "تم حفظ {downloaded} من {total} ملفاً محلياً ({size})"
+
+msgid "{count} files across unlocked chats"
+msgstr "{count} ملفاً عبر الدردشات غير المقفلة"
+
+msgid "Newest first"
+msgstr "الأحدث أولاً"
+
+msgid "Oldest first"
+msgstr "الأقدم أولاً"
+
+msgid "Largest first"
+msgstr "الأكبر حجماً"
+
+msgid "Name A–Z"
+msgstr "الاسم أ–ي"
+
+msgid "No matching files"
+msgstr "لا توجد ملفات مطابقة"
+
+msgid "PDFs and documents shared across your chats will appear here."
+msgstr "ستظهر ملفات PDF والمستندات المشاركة في دردشاتك هنا."
+
+msgid "Try clearing your search or switching to another category."
+msgstr "جرّب مسح البحث أو التبديل إلى فئة أخرى."
+
+msgid "Select all on page"
+msgstr "تحديد الكل في الصفحة"
+
+msgid "Find text in document…"
+msgstr "البحث عن نص في المستند…"
+
+msgid "No matches"
+msgstr "لا توجد نتائج"
+
+msgid "Pages"
+msgstr "الصفحات"
+
+msgid "Contents"
+msgstr "المحتويات"
+
+msgid "Fit width"
+msgstr "ملاءمة العرض"
+
+msgid "Fit page"
+msgstr "ملاءمة الصفحة"
+
+msgid "Continuous"
+msgstr "مستمر"
+
+msgid "Single page"
+msgstr "صفحة واحدة"
+
+msgid "Copy selection"
+msgstr "نسخ المحدد"

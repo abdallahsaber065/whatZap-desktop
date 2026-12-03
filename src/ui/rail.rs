@@ -370,54 +370,59 @@ fn plus_quick_menu_button(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
     let response = response.on_hover_text(
         crate::i18n::gettext(app.locale, "Plus privacy & tools").as_ref(),
     );
+    let ghost_label = if app.settings.gb.ghost_mode {
+        crate::i18n::gettext(app.locale, "Ghost mode: On")
+    } else {
+        crate::i18n::gettext(app.locale, "Ghost mode: Off")
+    };
+    let blur_label = if app.settings.gb.privacy_blur_mode {
+        crate::i18n::gettext(app.locale, "Privacy blur: On (Ctrl+Shift+B)")
+    } else {
+        crate::i18n::gettext(app.locale, "Privacy blur: Off (Ctrl+Shift+B)")
+    };
+    let dnd_label = if app.settings.gb.dnd_mode {
+        crate::i18n::gettext(app.locale, "Do Not Disturb: On")
+    } else {
+        crate::i18n::gettext(app.locale, "Do Not Disturb: Off")
+    };
+    let sticker_label = crate::i18n::gettext(app.locale, "Sticker maker");
+    let settings_label = crate::i18n::gettext(app.locale, "All Plus settings…");
+    let menu_w = widgets::menu_width(
+        ui,
+        &[
+            ghost_label.as_ref(),
+            blur_label.as_ref(),
+            dnd_label.as_ref(),
+            sticker_label.as_ref(),
+            settings_label.as_ref(),
+        ],
+        true,
+    )
+    .clamp(215.0, 285.0);
     egui::Popup::menu(&response)
         .align(egui::RectAlign::RIGHT_END)
+        .width(menu_w)
         .frame(widgets::menu_frame(palette))
         .show(|ui| {
-            ui.set_min_width(220.0);
-            let ghost_label = if app.settings.gb.ghost_mode {
-                crate::i18n::gettext(app.locale, "Ghost mode: On")
-            } else {
-                crate::i18n::gettext(app.locale, "Ghost mode: Off")
-            };
+            ui.set_max_width(menu_w);
             if widgets::menu_item(ui, palette, Some(Icon::ShieldOff), ghost_label.as_ref()) {
                 app.actions.push(Action::GbToggleGhostMode);
                 ui.close();
             }
-            let blur_label = if app.settings.gb.privacy_blur_mode {
-                crate::i18n::gettext(app.locale, "Privacy blur: On (Ctrl+Shift+B)")
-            } else {
-                crate::i18n::gettext(app.locale, "Privacy blur: Off (Ctrl+Shift+B)")
-            };
             if widgets::menu_item(ui, palette, Some(Icon::EyeOff), blur_label.as_ref()) {
                 app.actions.push(Action::GbTogglePrivacyBlur);
                 ui.close();
             }
-            let dnd_label = if app.settings.gb.dnd_mode {
-                crate::i18n::gettext(app.locale, "Do Not Disturb: On")
-            } else {
-                crate::i18n::gettext(app.locale, "Do Not Disturb: Off")
-            };
             if widgets::menu_item(ui, palette, Some(Icon::BellOff), dnd_label.as_ref()) {
                 app.actions.push(Action::GbToggleDnd);
                 ui.close();
             }
             widgets::menu_separator(ui, palette);
-            if widgets::menu_item(
-                ui,
-                palette,
-                Some(Icon::Sticker),
-                crate::i18n::gettext(app.locale, "Sticker maker").as_ref(),
-            ) {
+            if widgets::menu_item(ui, palette, Some(Icon::Sticker), sticker_label.as_ref()) {
                 app.actions.push(Action::OpenStickerMaker);
                 ui.close();
             }
-            if widgets::menu_item(
-                ui,
-                palette,
-                Some(Icon::Settings),
-                crate::i18n::gettext(app.locale, "All Plus settings…").as_ref(),
-            ) {
+            if widgets::menu_item(ui, palette, Some(Icon::Settings), settings_label.as_ref()) {
                 app.actions.push(Action::SelectSettingsTab(
                     crate::model::SettingsTab::PlusTools,
                 ));

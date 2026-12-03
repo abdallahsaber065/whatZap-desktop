@@ -1,157 +1,70 @@
 <p align="center">
-  <img src="docs/assets/images/logo.svg" alt="ZapFast Plus logo" width="96" height="96">
+  <img src="docs/assets/images/logo.svg" alt="WhatZap Desktop logo" width="96" height="96">
 </p>
 
-<h1 align="center">ZapFast Plus</h1>
-
-<p align="center">Personal fork of <a href="https://github.com/crmne/zapfast">ZapFast</a> (v0.21.3) with GB-inspired privacy, productivity, media, status, and interface options.</p>
+<h1 align="center">WhatZap Desktop</h1>
 
 <p align="center">
-  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Built_with-Rust-e01616" alt="Built with Rust"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-111114" alt="MIT license"></a>
+  A fast, native WhatsApp desktop client built in Rust — designed to match the official WhatsApp Desktop look, organization, and everyday flow as closely as possible, paired with native speed, low memory usage, a built-in PDF viewer, and optional power-user privacy tools.
 </p>
 
 <p align="center">
-  <a href="https://discord.gg/8MnXbuKWaq">
-    <img src="https://img.shields.io/badge/Join_Discord-Community_(EN_%7C_PT_%7C_ES)-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join Discord Community" height="44">
-  </a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Built_with-Rust-21C063?style=flat-square" alt="Built with Rust"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-161717?style=flat-square" alt="MIT license"></a>
+  <a href="https://github.com/abdallahsaber065/zapfast-plus/releases"><img src="https://img.shields.io/github/v/release/abdallahsaber065/zapfast-plus?style=flat-square&color=21C063" alt="Latest release"></a>
 </p>
 
-<p align="center">
-  Support, bug reports, release notes, and community discussions on the <a href="https://discord.gg/8MnXbuKWaq"><strong>ZapFast Plus Discord Server</strong></a>.
-</p>
+---
 
-The interface is available in English, Chinese (Simplified and Traditional),
-Dutch, French, German, Indonesian, Italian, Javanese, Polish, Portuguese
-(Brazil and Portugal), Russian, Spanish, Sundanese, and Turkish.
+## Philosophy & Goal
 
-## Install on Arch Linux
+Official WhatsApp Desktop feels great to navigate, but web-wrapper desktop apps can be heavy on RAM and CPU. **WhatZap Desktop** aims to give you the **familiar official WhatsApp Desktop layout, Modern Dark theme, 2-pane Settings/Status/Files organization, and smooth UX**, while running as a **100% native Rust application** built on [egui](https://www.egui.rs), [fastframe](https://fastframe.dev), and [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust) — with zero Electron or embedded browser engine.
 
-```sh
-yay -S zapfast-plus-bin
-```
+It tracks core protocol and engine improvements from upstream [crmne/zapfast](https://github.com/crmne/zapfast) and retains the best privacy, media, and productivity tools originally introduced by [lucasapolinarioo/zapfast-plus](https://github.com/lucasapolinarioo/zapfast-plus), organized cleanly out of the way so the main interface stays calm and clutter-free.
 
-Prebuilt release for `x86_64` and `aarch64`. Also on the AUR as
-`zapfast-plus` (builds the release tag from source) and `zapfast-plus-git`
-(development branch). Without an AUR helper:
+> **Disclaimer**: WhatZap Desktop is an independent, unofficial client and is not affiliated with WhatsApp LLC, Meta, or upstream ZapFast.
 
-```sh
-git clone https://aur.archlinux.org/zapfast-plus-bin.git && cd zapfast-plus-bin && makepkg -si
-```
+---
 
-Other platforms can use the [releases page](https://github.com/abdallahsaber065/zapfast-plus/releases) or [build from source](#build-and-install-on-linux).
+## Key Features
 
-## About this fork
+### Official-Style Interface & Organization
+- **Modern Dark default theme**: Neutral charcoal surfaces (`#161717` / `#242626`) with emerald accents (`#21C063`) and WCAG AA contrast — plus Classic Dark, Light, System, AMOLED Crimson, Messages, and custom themes.
+- **Clean Navigation Rail**: `Chats` (unread badge), `Calls`, `Status` (unseen dot), and `Files` on top; compact `Plus privacy & tools` popover, `Starred`, `Archived`, `Locked`, `Settings`, and your profile avatar at the bottom.
+- **2-Pane Tabbed Settings**: Category tabs (`General`, `Account`, `Privacy`, `Chats`, `Notifications`, `Storage & files`, `Keyboard shortcuts`, `Plus tools`, `Help & about`) open in place of the chat list with live cross-tab search.
+- **Seamless 2-Pane Status**: Browse **My status**, **RECENT**, and **VIEWED** status updates in place of the chat list with an in-pane story viewer, anonymous viewing, quick reactions, direct replies, one-click downloads, and HD photo/video publishing.
+- **Flexible Contact & Group Info**: Dock beside the chat or click **Expand to full view** to open Contact/Group Info full-width with generous space for large member lists, role filters, and media/links/docs tabs.
+- **Streamlined Message Context Menu**: All standard WhatsApp actions (`Reply`, `Reply privately`, `Copy`, `Forward`, `Star`, `Pin`, `Edit`, `Select`, `Message info`, `Delete`) right at the top level, with advanced tools neatly tucked under **More actions ▸**.
 
-This is a personal fork of [lucasapolinarioo/zapfast-plus](https://github.com/lucasapolinarioo/zapfast-plus) and [crmne/zapfast](https://github.com/crmne/zapfast) (upstream ZapFast by [Carmine Paolino](https://paolino.me)), written in Rust with [egui](https://www.egui.rs), [fastframe](https://fastframe.dev), and [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust). It is not affiliated with ZapFast upstream, WhatsApp, or Meta.
+### Files Overview & Pure-Rust Built-In PDF Viewer
+- **Global Files Overview**: Dedicated 2-pane `Files` view across all unlocked chats with Grid (page-1 previews) and List layouts, search, category filters (`PDF`, `Documents`, `Spreadsheets`, `Presentations`, `Archives`, `Code & text`, `Downloaded`), and sorting.
+- **Browser-Style Native PDF Viewer** (powered by pure-Rust `hayro`, zero external DLLs):
+  - Continuous & single-page scrolling, smooth zoom (`Ctrl+Scroll`, Fit Width, Fit Page), 90° rotation, and night-reading paper tint
+  - Collapsible **Pages** thumbnails & **Contents** (table of contents) sidebar
+  - Live `Ctrl+F` search with exact word highlighting, active-match focus scrolling, and `Enter` / `F3` navigation
+  - Reading-order text selection (drag or double-click a word), `Ctrl+C` / right-click Copy, `Ctrl+A` select all on page, clickable links, password-protected PDF unlock, **Print**, **Save As**, and **Open externally**
+  - Built-in read-only previews for plain text/code files and ZIP archives
+  - Automatic page-1 JPEG thumbnail & page count generation when sending PDFs
 
-Original copyright, license terms, and third-party notices remain in [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). The auto-updater in `src/updates.rs` points to `abdallahsaber065/zapfast-plus` and requires Ed25519-signed release manifests (`checksums.txt.sig` verified against `assets/update-public-key.hex`) so upstream or tampered releases are never installed.
+### Localization & RTL Support
+- Pure **English** default with full **Arabic (`العربية`)** localization and automatic Unicode bidi/RTL shaping across settings, menus, chats, status, files, and dialogs.
+- Also includes community catalogs for Chinese (Simplified & Traditional), Dutch, French, German, Indonesian, Italian, Javanese, Polish, Portuguese (Brazil & Portugal), Russian, Spanish, Sundanese, and Turkish.
 
-## Network & Outbound Connections
+### Privacy, Productivity & Media Tools (Optional)
+- **Privacy**: Ghost mode, freeze last seen, hide second tick, anti-delete messages & statuses, view-once preservation, anonymous status viewing, privacy blur (`Ctrl+Shift+B`), per-chat privacy overrides, internal Do Not Disturb, call blocker, and Password / PIN / Pattern App Lock & Locked Chats.
+- **Productivity & Media**: Scheduled messages, message reminders, inline translation, quick `/shortcut` templates, audio/video Sticker Maker, native in-app video playback with optional FFmpeg transcoding, SQLCipher-safe backups (`.zfbackup`), and multi-account switching.
+- **Signed Auto-Updater**: Manual **Check for updates** in **Settings → Help & about**, live download spinner & progress bar (with background download tracking on the rail), and Ed25519 signature verification (`checksums.txt.sig` verified against `assets/update-public-key.hex`).
 
-Every outbound network connection maps to a visible feature:
+---
 
-- **WhatsApp servers** (`whatsapp-rust`): normal messaging, calls, media, and status traffic.
-- **GitHub Releases** (`api.github.com`, `github.com/abdallahsaber065/zapfast-plus`): update checks and Ed25519-signed release downloads (when enabled).
-- **FFmpeg** (`github.com/BtbN/FFmpeg-Builds` / `github.com/eugeneware/ffmpeg-static`): only contacted if no compatible `ffmpeg` is found on the PC **and** you explicitly confirm the download dialog; downloads are pinned to immutable release tags and verified against hardcoded SHA-256 digests before extraction.
-- **Google Translate** (`translate.googleapis.com`): only contacted when you click **Translate message** on a message, sending that message's text.
-- **jsDelivr CDN** (`cdn.jsdelivr.net`): only contacted when you select a non-default downloadable emoji style (Twemoji, OpenMoji, Apple, Facebook).
-- **GIPHY** (`api.giphy.com`): only contacted during GIF search.
-- **Signal CDN** (`cdn.signal.org`): only contacted when importing a `signal.art` sticker pack.
-- **Integrated Reader Browser**: fetches user-opened public `http://`/`https://` URLs with SSRF protection blocking `localhost`, `.local`/`.internal`, loopback, RFC1918 private, link-local, and DNS-rebound local addresses.
+## Download & Installation
 
-## What this fork adds
-
-All extra controls live under the GB sections in Settings and in chat/message context menus.
-
-### Privacy and discretion
-- Ghost mode master switch (freezes online presence, hides second tick, hides typing indicator, and blocks read, played, and status receipts)
-- Freeze last seen / online presence
-- Hide second tick (keeps delivery receipts in passive `inactive` mode and blocks read and played receipts from ZapFast Plus; if the primary phone is online, WhatsApp on the phone still sends its own delivery receipt)
-- Send read receipts only after replying in a chat
-- Anti-delete messages (keeps local copy when a sender revokes a message and marks the bubble)
-- Anti-delete status (retains captured status updates locally even if revoked)
-- View-Once preservation: automatically decrypts and caches incoming view-once photos, videos, and voice notes locally when media keys arrive, with unlimited replay, one-click Save as, suppressed played receipts, and an optional click-to-reveal mask
-- Opt-in Android pairing mode for View-Once compatibility: registers fresh sessions with `ClientProfile::android("13")` (`UserAgent.platform = ANDROID`, or `ClientProfile::smb_android("13")` with `web_info` for WhatsApp Business accounts) and `DeviceProps` `PlatformType::ANDROID_PHONE` so WhatsApp delivers live View-Once media keys (requires unlinking and scanning the QR code again)
-- Anonymous status viewing (suppresses status read receipts)
-- Screen privacy blur mode (`Ctrl+Shift+B`) for the chat list, with an optional toggle to blur open message bubbles until hovered
-- Per-contact and per-group custom privacy overrides (hide blue ticks, hide second tick, hide typing/recording, hide status views, preserve view-once, and per-group Ghost mode)
-- Per-contact call blocker (reject or silence calls from specific contacts) plus optional unknown-caller blocking
-- Always-online mode (periodic `available` presence heartbeat while connected, respecting Ghost mode and DND)
-- Internal Do Not Disturb (DND) mode (pauses the WhatsApp connection cleanly and silences notifications while keeping local chats readable offline, with a quick toggle on the rail)
-- Notification protection (separate toggles to hide sender name, message preview, and caller identity across messages, calls, reminders, and status alerts)
-- App Lock and Locked Chats support Password, PIN (4–8 digits), and 3x3 Pattern lock (salted PBKDF2-HMAC-SHA256 with domain separation, numeric keypad, and interactive pattern grid with collinear midpoint insertion)
-- Additional inactivity auto-lock intervals (1, 5, 15, 30, and 60 minutes)
-
-### Messaging and productivity
-- Scheduled messages (dispatched automatically while the app is open)
-- Keyword and time-window auto-replies (with a 5-minute cooldown per chat)
-- Quick message to an unsaved phone number
-- Multi-chat broadcast dialog
-- Quick reply `/shortcut` templates (space-triggered inline expansion or on send)
-- Inline message translation inside the bubble (selectable target language)
-- Confirmation dialogs before sending stickers, sending voice notes, or starting calls
-- Option to hide call buttons from the chat header
-- Message reminders (15 minutes, 1 hour, or tomorrow) with desktop notifications and in-app banners
-- Forward without the forwarded tag (globally or per dispatch) and forward audio as freshly recorded voice notes (re-encoded to clean Opus PTT without forwarded metadata)
-- Voice changer for voice notes with 8 built-in FFmpeg presets (Robot, Deep, Chipmunk, Echo, Slow, Fast, Underwater, Helium) selectable in the recording strip and previewable before sending
-- Selective message cleanup (filter archived messages by chat, media type, and age with starred/pinned exclusions, impact preview, and optional cached media removal)
-- Integrated HTTP/HTTPS link browser/reader in pure Rust with history navigation, address bar, clickable links, inline images, and open-externally control
-- Advanced group management (member search and role filters, Creator badge, copy list and CSV export, one-click `@all` and `@admins` mentions, bulk admin actions, join request approval/rejection, and inline invite QR code preview)
-- Local backup and restore via SQLCipher-safe `.zfbackup` archives and encrypted device-to-device history transfer via `.zftransfer` bundles (idempotent merge and media path remapping without ever copying `session.db`)
-
-### Media, audio, stickers, and status
-- Built-in status viewer with anonymous viewing, one-click media download, HD photo/1080p video status publishing, automatic 30s/60s FFmpeg splitting for long status videos, and new status notifications with per-contact watch lists
-- Native in-app full-window video viewer for videos, GIFs, video attachments, and captured status videos (with automatic background FFmpeg compatibility transcoding for HEVC/H.265, VP9, AV1, `.mov`, `.mkv`, and `.webm` using GPU `-hwaccel auto` with CPU fallback)
-- Bulk export of downloaded media from the open conversation (automatically queues missing items for download)
-- Custom voice playback speeds (`1x`, `1.25x`, `1.5x`, `1.75x`, `2x`, `2.5x`)
-- Full WhatsApp audio sticker support (`audio_sticker_message` and `StickerMessage.audio`), including automatic startup backfill of older archived `Unsupported: message` rows, continuous default animation in chats, opening the sticker modal on sticker click, and playing/pausing audio when clicking the audio badge
-- All animated stickers (regular animated WebP, Lottie, and audio stickers) play continuously by default in conversations and auto-play in the sticker picker and pack previews without requiring hover
-- Built-in Video / Audio Sticker Maker accessible from the bottom-left navigation rail and sticker picker: supports static images (PNG, JPG, WebP), animated images (GIF, animated WebP), and video clips (MP4, WebM, MOV, MKV) with interactive square cropping, real-time Start frame scrubbing, 30 FPS live preview with audio, optional audio extraction (`.audio.ogg` Opus sidecar), custom sticker pack names, strict `<= 500 KB` mobile compliance, managed FFmpeg resolution, GPU hardware decoding (`-hwaccel auto` with CPU fallback), binary search over quality tiers, and parallel audio extraction; audio sticker favorites stay local with audio and offer an optional "Save with audio on phone" send-to-self action
-- Larger videos, large files up to 2 GB, and batch sending up to 90 photos simultaneously with disk-streaming encryption/upload, smart video transcoding or document routing, bounded background thumbnails, 4-permit upload concurrency, and collapsed batch upload strips
-- Per-chat media visibility controls (click-to-reveal masking in chat and gallery, private cache routing, and media export protection)
-- Advanced download manager (per-media-type auto-download rules, configurable MB ceiling, concurrency limits, per-chat download policies, pause/resume queue, and per-item cancellation)
-- Full automatic sticker synchronization on login / QR scan (favorites via `RegularLow` AppState snapshot replay plus recent and chat stickers), along with a manual "Sincronizar figurinhas" button in the sticker menu to force a fresh resync at any time
-- Save stickers directly as PNG or original WebP from the context menu
-- High-quality JPEG (quality 98) when converting PNG, WebP, or clipboard images (original JPEGs are already sent without recompression)
-
-### Interface, updates, and branding
-- Default AMOLED Crimson theme with pure black backgrounds (`#000000`), white text and inactive sidebar icons, crimson active controls and accents, and a full-colour black-and-red taskbar/tray icon
-- Runtime emoji style switcher (System, Noto, Monochrome, Twemoji, OpenMoji, Apple, Facebook, and custom local PNG/SVG folders) with live preview and cache management
-- Automatic update modal with a blurred fullscreen backdrop whenever a new GitHub release is published: detects the user's OS and Linux distribution/package format (Windows MSI/ZIP, macOS Universal DMG, Linux AppImage, `.deb`, `.rpm`, Flatpak, or local binary), verifies SHA-256 checksums, downloads and installs the new release in one click, and restarts while preserving the user's login, chats, stickers, and settings
-- Optional GB-style top filter tabs (Chats, Unread, Groups, Favorites) with unread counters
-- Unlimited local pinned chats (persisted locally beyond WhatsApp's 3-pin sync limit)
-- Contact online alert notifications
-- Bubble corner radius slider, message font scale multiplier, and monospace message toggle
-- Per-chat custom wallpaper overrides (color or local image)
-- Custom ZapFast Plus icon (black circular background, red message outline, red `+` mark) and updated About branding crediting **Lucas Apolinário** alongside **Carmine Paolino**
-- Full localization across 12 languages including complete Brazilian Portuguese (`pt-BR`) translations for all ZapFast Plus modules
-
-## Community
-
-Join the official **[ZapFast Plus Discord Server](https://discord.gg/8MnXbuKWaq)** to get help, report bugs, follow release changelogs, and chat with other users and contributors in English, Portuguese, or Spanish.
-
-## Build and install on Linux
-
-Requirements: Rust toolchain (edition 2024, `rust-version = 1.98`), `cmake`, and standard Linux audio/window development libraries (`libasound2-dev` / `alsa-lib`, Wayland/X11, `pkg-config`).
+- **Windows x64 (MSI Installer & Portable ZIP)**: Download the latest signed release from the [Releases page](https://github.com/abdallahsaber065/zapfast-plus/releases).
+- **Build from source** (Windows / Linux / macOS — requires Rust `1.98+`, edition `2024`, `cmake`):
 
 ```sh
 cargo build --release --locked
-./packaging/install-user.sh
 ```
-
-`packaging/install-user.sh` installs the binary to `~/.local/bin/zapfast`, the icon to `~/.local/share/icons/hicolor/scalable/apps/zapfast.svg`, and the launcher entry (`ZapFast Plus`) to `~/.local/share/applications/zapfast.desktop`.
-
-### Arch Linux (AUR)
-
-Packages: `zapfast-plus-bin` (prebuilt release, recommended), `zapfast-plus`
-(builds the release tag from source) and `zapfast-plus-git` (development
-branch).
-
-All three install the `zapfast` binary and share its state folder, so remove
-`zapfast`, `zapfast-bin` or `zapfast-git` first. The recipes live in
-[`packaging/arch-plus/`](packaging/arch-plus/), with update and publish steps in
-its [README](packaging/arch-plus/README.md).
 
 To preview the interface without linking an account:
 
@@ -159,14 +72,31 @@ To preview the interface without linking an account:
 cargo run --features demo -- --demo
 ```
 
-## Contributors
+---
 
-- **[Lucas Apolinário](https://github.com/lucasapolinarioo)**: ZapFast Plus maintainer
-- **[9M2PJU](https://github.com/9M2PJU)**: Arch Linux AUR packaging (`zapfast-plus`, `zapfast-plus-bin`, `zapfast-plus-git`, [PR #1](https://github.com/lucasapolinarioo/zapfast-plus/pull/1))
-- **[Carmine Paolino](https://paolino.me)** and all upstream [crmne/zapfast](https://github.com/crmne/zapfast) contributors
+## Network & Privacy Transparency
 
-## Disclaimer and license
+Every outbound network connection maps directly to a user-facing feature (no telemetry, no hosted backend, no third-party analytics):
 
-Using an unofficial WhatsApp client may violate WhatsApp's terms of service and carries account suspension risk. Use at your own risk. WhatsApp is a trademark of WhatsApp LLC.
+- **WhatsApp servers** (`whatsapp-rust`): messaging, calls, media, and status traffic.
+- **GitHub Releases** (`github.com/abdallahsaber065/zapfast-plus`): update checks and Ed25519-signed release downloads.
+- **FFmpeg** (only if missing locally and explicitly confirmed by the user): pinned release tags verified against SHA-256 digests.
+- **Google Translate** (only when you click **Translate message**), **GIPHY** (GIF search), **jsDelivr CDN** (optional downloadable emoji packs), and **Signal CDN** (importing `signal.art` sticker packs).
 
-Licensed under the [MIT License](LICENSE). Notification sounds in `assets/sounds/` come from [Pidgin](https://pidgin.im) under the GPL-2.0 (see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)).
+---
+
+## Credits & Contributors
+
+WhatZap Desktop stands on the shoulders of great open-source work:
+
+- **[Abdallah Saber](https://github.com/abdallahsaber065)** — **WhatZap Desktop** creator & maintainer (official WhatsApp Desktop UX alignment, Modern Dark theme, 2-pane Settings/Status/Files, pure-Rust built-in PDF viewer, Arabic & RTL localization, security hardening, and updater overhaul).
+- **[Carmine Paolino](https://paolino.me)** & all upstream **[crmne/zapfast](https://github.com/crmne/zapfast)** contributors — original **ZapFast** native Rust WhatsApp client, core architecture, SQLCipher archive, calls, and `fastframe` framework.
+- **[Lucas Apolinário](https://github.com/lucasapolinarioo)** & **[lucasapolinarioo/zapfast-plus](https://github.com/lucasapolinarioo/zapfast-plus)** contributors — original **ZapFast Plus** fork that pioneered the Ghost mode, privacy, sticker maker, status, and power-user modules adapted here.
+- **[9M2PJU](https://github.com/9M2PJU)** — Arch Linux packaging contributions.
+- **[oxidezap/whatsapp-rust](https://github.com/oxidezap/whatsapp-rust)** & **[LaurenzV/hayro](https://github.com/LaurenzV/hayro)** — underlying Rust WhatsApp protocol and pure-Rust PDF rendering engine.
+
+---
+
+## License
+
+Licensed under the [MIT License](LICENSE). Original copyright notices and third-party attributions are preserved in [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

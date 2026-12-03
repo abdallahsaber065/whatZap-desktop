@@ -1620,6 +1620,53 @@ mod tests {
         );
     }
 
+    /// Regenerates `packaging/windows/zapfast.ico` from the embedded SVG brand mark.
+    #[test]
+    #[ignore]
+    fn regenerate_windows_ico() {
+        let sizes: &[u32] = &[16, 24, 32, 48, 64, 128, 256];
+        let mut pngs: Vec<(u32, Vec<u8>)> = Vec::with_capacity(sizes.len());
+        for &s in sizes {
+            let rgba = app_icon_rgba(s as usize);
+            let mut buf = Vec::new();
+            let encoder = image::codecs::png::PngEncoder::new(&mut buf);
+            image::ImageEncoder::write_image(
+                encoder,
+                &rgba,
+                s,
+                s,
+                image::ExtendedColorType::Rgba8,
+            )
+            .expect("encode png");
+            pngs.push((s, buf));
+        }
+        // Standard ICO header (6 bytes) + directory entries (16 bytes each) + PNG payloads.
+        let count = pngs.len() as u16;
+        let mut ico = Vec::new();
+        ico.extend_from_slice(&0u16.to_le_bytes()); // reserved
+        ico.extend_from_slice(&1u16.to_le_bytes()); // type = ICO
+        ico.extend_from_slice(&count.to_le_bytes());
+        let mut offset = 6u32 + 16u32 * (pngs.len() as u32);
+        for (s, data) in &pngs {
+            let dim = if *s >= 256 { 0u8 } else { *s as u8 };
+            ico.push(dim); // width
+            ico.push(dim); // height
+            ico.push(0); // palette
+            ico.push(0); // reserved
+            ico.extend_from_slice(&1u16.to_le_bytes()); // color planes
+            ico.extend_from_slice(&32u16.to_le_bytes()); // bits per pixel
+            ico.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            ico.extend_from_slice(&offset.to_le_bytes());
+            offset += data.len() as u32;
+        }
+        for (_, data) in &pngs {
+            ico.extend_from_slice(data);
+        }
+        let dest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("packaging/windows/zapfast.ico");
+        std::fs::write(&dest, &ico).expect("write zapfast.ico");
+    }
+
     #[test]
     fn icon_is_opaque_in_the_middle_and_clear_at_the_corners() {
         let icon = app_icon_rgba(32);
