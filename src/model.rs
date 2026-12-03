@@ -2164,6 +2164,8 @@ pub enum Page {
     Chats,
     /// Every call of the account, newest first.
     Calls,
+    /// Seamless 2-pane WhatsApp Status list & story viewer.
+    Status,
     /// Global Files & PDFs overview across all non-locked chats.
     Files,
     Settings,
@@ -3185,6 +3187,9 @@ pub enum Action {
     /// member, on its overview.
     OpenInfo(ChatId),
     CloseInfo,
+    /// Switches the Contact / Group Info view between docked side panel and
+    /// full-width in-chat view.
+    ToggleInfoFullView,
     /// Moves the open info panel between its overview and its media view.
     ShowInfo(InfoView),
     /// Asks the worker again for the panel's listing after it failed.

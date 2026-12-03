@@ -83,6 +83,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) -> Option<Rect> {
         }
         return None;
     }
+    // When full-view mode is active, the CentralPanel renders `show_full` in
+    // place of the conversation instead of docking a narrow side panel.
+    if app.settings.info_full_view {
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(docked_id(), false));
+        return None;
+    }
     // A narrow window shows the panel as a page of its own over the chat.
     if super::narrow(ui.ctx()) {
         return Some(ui.available_rect_before_wrap());
@@ -110,6 +117,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) -> Option<Rect> {
         }
         Docking::Overlay(region) => Some(region),
     }
+}
+
+/// Renders Contact / Group Info full-width in place of the conversation when
+/// `app.settings.info_full_view` is enabled.
+pub fn show_full(app: &mut App, ui: &mut egui::Ui) {
+    contents(app, ui, false);
 }
 
 /// The panel as a page over the whole conversation in a narrow window.
@@ -186,6 +199,33 @@ fn header(
                 }
                 ui.add_space(6.0);
                 theme::text(ui, title, theme::semibold(16.0), palette.text);
+                if !super::narrow(ui.ctx()) {
+                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                        let (mode_icon, mode_tip) = if app.settings.info_full_view {
+                            (
+                                Icon::PanelLeft,
+                                crate::i18n::gettext(app.locale, "Dock as side panel"),
+                            )
+                        } else {
+                            (
+                                Icon::Maximize,
+                                crate::i18n::gettext(app.locale, "Expand to full view"),
+                            )
+                        };
+                        if theme::icon_button(
+                            ui,
+                            mode_icon,
+                            17.0,
+                            palette.secondary,
+                            palette.text,
+                            mode_tip.as_ref(),
+                        )
+                        .clicked()
+                        {
+                            app.actions.push(Action::ToggleInfoFullView);
+                        }
+                    });
+                }
             });
         })
         .response
@@ -315,10 +355,19 @@ fn overview(app: &mut App, ui: &mut egui::Ui, id: &str, overlay: bool) {
         .id_salt(("chat-info", id))
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            let full = app.settings.info_full_view && !overlay;
+            let avail = ui.available_width();
+            let max_col = if full { 680.0_f32.min(avail) } else { avail };
+            let side_pad = ((avail - max_col) / 2.0).max(0.0);
             Frame::new()
-                .inner_margin(Margin::symmetric(MARGIN as i8, 12))
+                .inner_margin(Margin {
+                    left: (MARGIN + side_pad) as i8,
+                    right: (MARGIN + side_pad) as i8,
+                    top: 16,
+                    bottom: 20,
+                })
                 .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 8.0;
+                    ui.spacing_mut().item_spacing.y = 10.0;
                     identity(app, ui, &shown, overlay);
                 });
         });
@@ -341,9 +390,14 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
     let palette = app.palette;
     let id = shown.id.as_str();
     let name = shown.name.as_str();
-    // The photo takes the panel's width, up to a portrait size.
+    // Clean, unclipped portrait avatar sized proportionally to the pane.
     let window = ui.ctx().content_rect().height();
-    let photo = (ui.available_width() * 0.55).clamp(120.0, 200.0);
+    let max_photo = if app.settings.info_full_view && !overlay {
+        164.0
+    } else {
+        136.0
+    };
+    let photo = (ui.available_width() * 0.42).clamp(108.0, max_photo);
     let picture = app.avatar_full(id).or_else(|| app.avatar(id));
     let mine = app.me.as_deref() == Some(id);
     let editable = shown.phone.is_some() && !mine;

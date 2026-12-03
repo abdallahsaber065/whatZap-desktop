@@ -476,6 +476,10 @@ pub struct Settings {
     pub search_pane_width: f32,
     /// Width of the info panel beside the open chat.
     pub info_pane_width: f32,
+    /// When true, Contact / Group Info opens full-width in place of the chat
+    /// instead of as a docked side panel.
+    #[serde(default)]
+    pub info_full_view: bool,
     /// Whether Enter sends. Off, Enter adds a line and Ctrl+Enter (Cmd+Enter
     /// on macOS) sends.
     pub enter_sends: bool,
@@ -605,6 +609,7 @@ impl Default for Settings {
             sidebar_width: 300.0,
             search_pane_width: 380.0,
             info_pane_width: 380.0,
+            info_full_view: false,
             enter_sends: true,
             send_read_receipts: true,
             send_typing: true,

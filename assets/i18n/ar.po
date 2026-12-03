@@ -1,0 +1,544 @@
+# Arabic translation for ZapFast Plus.
+# Copyright (C) 2026 ZapFast Plus
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: zapfast-plus 0.25.1\n"
+"Language: ar\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=6; plural=n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 && n%100<=10 ? 3 : n%100>=11 && n%100<=99 ? 4 : 5;\n"
+
+# Navigation rail & main sections
+msgid "Chats"
+msgstr "الدردشات"
+
+msgid "Calls"
+msgstr "المكالمات"
+
+msgid "Status"
+msgstr "الحالة"
+
+msgid "Files"
+msgstr "الملفات"
+
+msgid "Starred"
+msgstr "المميزة بنجمة"
+
+msgid "Starred messages"
+msgstr "الرسائل المميزة بنجمة"
+
+msgid "Archived"
+msgstr "المؤرشفة"
+
+msgid "Locked"
+msgstr "المقفلة"
+
+msgid "Locked chats"
+msgstr "الدردشات المقفلة"
+
+msgid "Settings"
+msgstr "الإعدادات"
+
+msgid "Search"
+msgstr "بحث"
+
+msgid "Unread"
+msgstr "غير مقروءة"
+
+msgid "Groups"
+msgstr "المجموعات"
+
+msgid "Favorites"
+msgstr "المفضلة"
+
+msgid "All"
+msgstr "الكل"
+
+msgid "Close"
+msgstr "إغلاق"
+
+msgid "Back"
+msgstr "رجوع"
+
+msgid "Cancel"
+msgstr "إلغاء"
+
+msgid "Save"
+msgstr "حفظ"
+
+msgid "Done"
+msgstr "تم"
+
+msgid "Send"
+msgstr "إرسال"
+
+msgid "Delete"
+msgstr "حذف"
+
+msgid "Edit"
+msgstr "تعديل"
+
+msgid "Refresh"
+msgstr "تحديث"
+
+# Plus privacy & tools menu
+msgid "Plus privacy & tools"
+msgstr "أدوات وخصوصية بلس"
+
+msgid "Ghost mode: On"
+msgstr "وضع الشبح: مفعّل"
+
+msgid "Ghost mode: Off"
+msgstr "وضع الشبح: متوقف"
+
+msgid "Privacy blur: On (Ctrl+Shift+B)"
+msgstr "تمويه الخصوصية: مفعّل (Ctrl+Shift+B)"
+
+msgid "Privacy blur: Off (Ctrl+Shift+B)"
+msgstr "تمويه الخصوصية: متوقف (Ctrl+Shift+B)"
+
+msgid "Do Not Disturb: On"
+msgstr "عدم الإزعاج: مفعّل"
+
+msgid "Do Not Disturb: Off"
+msgstr "عدم الإزعاج: متوقف"
+
+msgid "Sticker maker"
+msgstr "صانع الملصقات"
+
+msgid "All Plus settings…"
+msgstr "جميع إعدادات بلس…"
+
+# Settings tabs
+msgid "General"
+msgstr "عام"
+
+msgid "Account"
+msgstr "الحساب"
+
+msgid "Privacy"
+msgstr "الخصوصية"
+
+msgid "Notifications"
+msgstr "الإشعارات"
+
+msgid "Storage & files"
+msgstr "التخزين والملفات"
+
+msgid "Keyboard shortcuts"
+msgstr "اختصارات لوحة المفاتيح"
+
+msgid "Plus tools"
+msgstr "أدوات بلس"
+
+msgid "Help & about"
+msgstr "المساعدة وحول"
+
+msgid "Search settings"
+msgstr "البحث في الإعدادات"
+
+msgid "Language"
+msgstr "اللغة"
+
+msgid "Theme"
+msgstr "المظهر"
+
+msgid "Wallpaper"
+msgstr "الخلفية"
+
+msgid "Modern Dark"
+msgstr "داكن حديث"
+
+msgid "Dark"
+msgstr "داكن"
+
+msgid "Light"
+msgstr "فاتح"
+
+msgid "System"
+msgstr "النظام"
+
+# Message context menu
+msgid "Reply"
+msgstr "رد"
+
+msgid "Reply privately"
+msgstr "رد بشكل خاص"
+
+msgid "Copy"
+msgstr "نسخ"
+
+msgid "Copy text"
+msgstr "نسخ النص"
+
+msgid "Copy caption"
+msgstr "نسخ التسمية التوضيحية"
+
+msgid "Copy link"
+msgstr "نسخ الرابط"
+
+msgid "Copy image"
+msgstr "نسخ الصورة"
+
+msgid "Copy excerpt…"
+msgstr "نسخ جزء من النص…"
+
+msgid "Forward"
+msgstr "إعادة توجيه"
+
+msgid "Star"
+msgstr "تمييز بنجمة"
+
+msgid "Unstar"
+msgstr "إزالة النجمة"
+
+msgid "Pin message"
+msgstr "تثبيت الرسالة"
+
+msgid "Unpin message"
+msgstr "إلغاء تثبيت الرسالة"
+
+msgid "Select"
+msgstr "تحديد"
+
+msgid "Open in the viewer"
+msgstr "فتح في العارض"
+
+msgid "Read PDF"
+msgstr "قراءة PDF"
+
+msgid "Preview"
+msgstr "معاينة"
+
+msgid "Open"
+msgstr "فتح"
+
+msgid "Open file"
+msgstr "فتح الملف"
+
+msgid "Open externally"
+msgstr "فتح بتطبيق خارجي"
+
+msgid "Open in system player"
+msgstr "فتح في مشغل النظام"
+
+msgid "Show in folder"
+msgstr "إظهار في المجلد"
+
+msgid "Save as…"
+msgstr "حفظ باسم…"
+
+msgid "Save copy as…"
+msgstr "حفظ نسخة باسم…"
+
+msgid "Download"
+msgstr "تنزيل"
+
+msgid "Downloading…"
+msgstr "جارٍ التنزيل…"
+
+msgid "Add to favorites"
+msgstr "إضافة إلى المفضلة"
+
+msgid "Enlarge sticker"
+msgstr "تكبير الملصق"
+
+msgid "Save sticker (PNG)"
+msgstr "حفظ الملصق (PNG)"
+
+msgid "Save sticker (WebP)"
+msgstr "حفظ الملصق (WebP)"
+
+msgid "More actions"
+msgstr "المزيد من الخيارات"
+
+msgid "Remind me"
+msgstr "ذكّرني"
+
+msgid "Remind in 15 min"
+msgstr "تذكير بعد 15 دقيقة"
+
+msgid "Remind in 1 hour"
+msgstr "تذكير بعد ساعة"
+
+msgid "Remind tomorrow"
+msgstr "تذكير غداً"
+
+msgid "Translate message"
+msgstr "ترجمة الرسالة"
+
+msgid "Translating…"
+msgstr "جارٍ الترجمة…"
+
+msgid "Translation"
+msgstr "الترجمة"
+
+msgid "Forward as recorded voice note…"
+msgstr "إعادة توجيه كرسالة صوتية…"
+
+msgid "Message info"
+msgstr "معلومات الرسالة"
+
+msgid "Reload earlier messages"
+msgstr "إعادة تحميل الرسائل السابقة"
+
+msgid "Copy message ID"
+msgstr "نسخ معرّف الرسالة"
+
+msgid "Delete for me"
+msgstr "حذف لديّ"
+
+msgid "Delete for everyone"
+msgstr "حذف لدى الجميع"
+
+msgid "Remove your reaction"
+msgstr "إزالة تفاعلك"
+
+msgid "React with any emoji"
+msgstr "التفاعل بأي رمز تعبيري"
+
+# Status view
+msgid "My status"
+msgstr "حالتي"
+
+msgid "Add status"
+msgstr "إضافة حالة"
+
+msgid "Click to add status update"
+msgstr "انقر لإضافة تحديث حالة"
+
+msgid "RECENT"
+msgstr "الأخيرة"
+
+msgid "VIEWED"
+msgstr "التي تمت مشاهدتها"
+
+msgid "Anonymous viewing active"
+msgstr "المشاهدة المجهولة مفعّلة"
+
+msgid "Anonymous"
+msgstr "مجهول"
+
+msgid "Deleted by sender"
+msgstr "حُذفت من المرسل"
+
+msgid "Share status updates"
+msgstr "مشاركة تحديثات الحالة"
+
+msgid "Click on a contact to view their status updates."
+msgstr "انقر على جهة اتصال لعرض تحديثات حالتها."
+
+msgid "Post a status"
+msgstr "نشر حالة"
+
+msgid "Status updates are end-to-end encrypted"
+msgstr "تحديثات الحالة مشفّرة تماماً بين الطرفين"
+
+msgid "Write a text status…"
+msgstr "اكتب حالة نصية…"
+
+msgid "Post text status"
+msgstr "نشر حالة نصية"
+
+msgid "Optional caption for photo or video…"
+msgstr "تسمية توضيحية اختيارية للصورة أو الفيديو…"
+
+msgid "HD quality"
+msgstr "جودة عالية HD"
+
+msgid "Post photo / long video…"
+msgstr "نشر صورة / فيديو طويل…"
+
+msgid "Publishing status…"
+msgstr "جارٍ نشر الحالة…"
+
+msgid "Publishing part {part} of {total}…"
+msgstr "جارٍ نشر الجزء {part} من {total}…"
+
+msgid "No statuses received yet in this session."
+msgstr "لم يتم استلام أي حالات بعد في هذه الجلسة."
+
+msgid "Reply to status…"
+msgstr "الرد على الحالة…"
+
+msgid "Download status"
+msgstr "تنزيل الحالة"
+
+msgid "Pause"
+msgstr "إيقاف مؤقت"
+
+msgid "Resume"
+msgstr "استئناف"
+
+msgid "Stop watching this contact's statuses"
+msgstr "إيقاف متابعة حالات جهة الاتصال هذه"
+
+msgid "Notify when this contact posts a status"
+msgstr "إعلامي عند نشر حالة من جهة الاتصال هذه"
+
+msgid "Media unavailable"
+msgstr "الوسائط غير متوفرة"
+
+msgid "Loading video…"
+msgstr "جارٍ تحميل الفيديو…"
+
+# Contact / Group Info
+msgid "Contact info"
+msgstr "معلومات جهة الاتصال"
+
+msgid "Group info"
+msgstr "معلومات المجموعة"
+
+msgid "Channel info"
+msgstr "معلومات القناة"
+
+msgid "Expand to full view"
+msgstr "توسيع للعرض الكامل"
+
+msgid "Dock as side panel"
+msgstr "تثبيت كلوحة جانبية"
+
+msgid "Media, links and docs"
+msgstr "الوسائط والروابط والمستندات"
+
+msgid "Disappearing messages"
+msgstr "الرسائل ذاتية الاختفاء"
+
+msgid "Off"
+msgstr "متوقف"
+
+msgid "24 hours"
+msgstr "24 ساعة"
+
+msgid "7 days"
+msgstr "7 أيام"
+
+msgid "90 days"
+msgstr "90 يوماً"
+
+msgid "Mute"
+msgstr "كتم"
+
+msgid "Unmute"
+msgstr "إلغاء الكتم"
+
+msgid "Pin"
+msgstr "تثبيت"
+
+msgid "Unpin"
+msgstr "إلغاء التثبيت"
+
+msgid "Archive"
+msgstr "أرشفة"
+
+msgid "Unarchive"
+msgstr "إلغاء الأرشفة"
+
+msgid "Description"
+msgstr "الوصف"
+
+msgid "Add group description"
+msgstr "إضافة وصف للمجموعة"
+
+msgid "Members ({count})"
+msgstr "الأعضاء ({count})"
+
+msgid "Admins"
+msgstr "المشرفون"
+
+msgid "Members"
+msgstr "الأعضاء"
+
+msgid "Add members"
+msgstr "إضافة أعضاء"
+
+msgid "View photo"
+msgstr "عرض الصورة"
+
+msgid "Change photo"
+msgstr "تغيير الصورة"
+
+msgid "Change group photo"
+msgstr "تغيير صورة المجموعة"
+
+msgid "Remove photo"
+msgstr "إزالة الصورة"
+
+msgid "Edit group name"
+msgstr "تعديل اسم المجموعة"
+
+msgid "Saving…"
+msgstr "جارٍ الحفظ…"
+
+msgid "Jump to message"
+msgstr "الانتقال إلى الرسالة"
+
+# Files & PDF viewer
+msgid "All files"
+msgstr "جميع الملفات"
+
+msgid "PDF documents"
+msgstr "مستندات PDF"
+
+msgid "Documents"
+msgstr "المستندات"
+
+msgid "Spreadsheets"
+msgstr "جداول البيانات"
+
+msgid "Presentations"
+msgstr "العروض التقديمية"
+
+msgid "Archives"
+msgstr "الملفات المضغوطة"
+
+msgid "Code & text"
+msgstr "النصوص والأكواد"
+
+msgid "Other files"
+msgstr "ملفات أخرى"
+
+msgid "Grid"
+msgstr "شبكة"
+
+msgid "List"
+msgstr "قائمة"
+
+msgid "Print"
+msgstr "طباعة"
+
+# Common toasts & status
+msgid "Watched contact is online on WhatsApp"
+msgstr "جهة الاتصال المراقَبة متصلة الآن على واتساب"
+
+msgid "New version of ZapFast Plus ({version}) available"
+msgstr "يتوفر إصدار جديد من ZapFast Plus ({version})"
+
+msgid "Chat opened by phone number"
+msgstr "تم فتح الدردشة برقم الهاتف"
+
+msgid "Invalid number. Include country code and number (e.g., 15551234567)."
+msgstr "رقم غير صالح. أدخل رمز الدولة مع الرقم (مثال: 201012345678)."
+
+msgid "You will be notified when {name} comes online"
+msgstr "سيتم إعلامك عندما يصبح {name} متصلاً"
+
+msgid "Online alert removed for {name}"
+msgstr "تمت إزالة تنبيه الاتصال لـ {name}"
+
+msgid "Chat wallpaper restored to default"
+msgstr "تمت استعادة خلفية الدردشة إلى الافتراضية"
+
+msgid "Chat pinned locally (beyond WhatsApp's 3-pin limit)"
+msgstr "تم تثبيت الدردشة محلياً (يتجاوز حد 3 دردشات في واتساب)"
+
+msgid "{copied} media file(s) saved to {folder}; downloading {queued} pending"
+msgstr "تم حفظ {copied} ملف(ات) وسائط في {folder}؛ جارٍ تنزيل {queued} متبقي"
+
+msgid "{copied} media file(s) exported to {folder}"
+msgstr "تم تصدير {copied} ملف(ات) وسائط إلى {folder}"
+
+msgid "To receive view-once media on PC, enable Android mode in Settings > Plus tools and re-link."
+msgstr "لاستقبال وسائط العرض لمرة واحدة على الكمبيوتر، فعّل وضع Android في الإعدادات > أدوات بلس وأعد الربط."

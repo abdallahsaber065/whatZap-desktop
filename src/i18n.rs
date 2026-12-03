@@ -16,6 +16,8 @@ pub enum Locale {
     #[default]
     #[serde(rename = "en")]
     English,
+    #[serde(rename = "ar")]
+    Arabic,
     #[serde(rename = "pt-BR")]
     PortugueseBrazil,
     #[serde(rename = "pt-PT")]
@@ -50,8 +52,9 @@ pub enum Locale {
 
 impl Locale {
     /// Every locale shown in the language picker, in a stable order.
-    pub const ALL: [Locale; 16] = [
+    pub const ALL: [Locale; 17] = [
         Self::English,
+        Self::Arabic,
         Self::PortugueseBrazil,
         Self::PortuguesePortugal,
         Self::German,
@@ -73,6 +76,7 @@ impl Locale {
     pub fn label(self) -> &'static str {
         match self {
             Self::English => "English",
+            Self::Arabic => "العربية",
             Self::PortugueseBrazil => "Português (Brasil)",
             Self::PortuguesePortugal => "Português (Portugal)",
             Self::German => "Deutsch",
@@ -108,6 +112,7 @@ impl Locale {
     fn from_tag(tag: &fastframe_i18n::LanguageTag) -> Option<Locale> {
         Some(match tag.language.as_str() {
             "en" => Self::English,
+            "ar" => Self::Arabic,
             "pt" => match tag.region.as_deref() {
                 Some("br") => Self::PortugueseBrazil,
                 _ => Self::PortuguesePortugal,
@@ -145,6 +150,7 @@ impl fastframe_i18n::Locale for Locale {
     /// source strings are already English.
     fn catalog(self) -> Option<&'static dyn fastframe_i18n::Translator> {
         match self {
+            Self::Arabic => Some(&ar::Translator),
             Self::PortugueseBrazil => Some(&pt_br::Translator),
             Self::PortuguesePortugal => Some(&pt_pt::Translator),
             Self::German => Some(&de::Translator),
@@ -167,11 +173,6 @@ impl fastframe_i18n::Locale for Locale {
 
 /// The first supported language the operating system prefers, falling back
 /// to English.
-///
-/// Unit tests assert the English source strings, so the machine the suite runs
-/// on must not decide their outcome: a developer with a Portuguese Brazil
-/// system would otherwise see failures that the continuous integration, running
-/// in English, does not.
 pub fn detect() -> Locale {
     if cfg!(test) {
         return Locale::English;
@@ -179,14 +180,30 @@ pub fn detect() -> Locale {
     fastframe_i18n::detect(Locale::from_tag).unwrap_or_default()
 }
 
-/// Resolves a stored preference: an explicit choice wins, otherwise detect.
+/// Resolves a stored preference: defaults cleanly to English unless another
+/// interface language is explicitly chosen in Settings.
 pub fn resolve(interface_language: Option<Locale>) -> Locale {
-    interface_language.unwrap_or_else(detect)
+    interface_language.unwrap_or(Locale::English)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arabic_locale_and_english_default_work() {
+        for identifier in ["ar", "ar-EG", "ar-SA", "ar_EG.UTF-8"] {
+            assert_eq!(Locale::from_system(identifier), Some(Locale::Arabic));
+        }
+        assert!(Locale::ALL.contains(&Locale::Arabic));
+        assert_eq!(Locale::Arabic.label(), "العربية");
+        assert_eq!(serde_json::to_string(&Locale::Arabic).unwrap(), "\"ar\"");
+        assert_eq!(resolve(None), Locale::English);
+        assert_eq!(resolve(Some(Locale::Arabic)), Locale::Arabic);
+        assert_eq!(gettext(Locale::Arabic, "Chats"), "الدردشات");
+        assert_eq!(gettext(Locale::Arabic, "Settings"), "الإعدادات");
+        assert_eq!(gettext(Locale::Arabic, "Status"), "الحالة");
+    }
 
     #[test]
     fn dutch_is_detected_and_preserved_as_a_language_choice() {

@@ -6347,10 +6347,20 @@ fn bubble_frame(
                     .inner_margin(Margin::symmetric(8, 5))
                     .show(ui, |ui| match tr {
                         crate::gb::TranslationState::Loading => {
-                            theme::text(ui, "Traduzindo…", theme::regular(12.0), palette.secondary);
+                            theme::text(
+                                ui,
+                                crate::i18n::gettext(view.locale, "Translating…"),
+                                theme::regular(12.0),
+                                palette.secondary,
+                            );
                         }
                         crate::gb::TranslationState::Ready(translated) => {
-                            theme::text(ui, "Tradução", theme::semibold(11.0), palette.accent);
+                            theme::text(
+                                ui,
+                                crate::i18n::gettext(view.locale, "Translation"),
+                                theme::semibold(11.0),
+                                palette.accent,
+                            );
                             theme::text(
                                 ui,
                                 translated,
@@ -8129,20 +8139,46 @@ fn context_menu(
         }
         actions.push(Action::Reply(message.id.clone()));
     }
-    // From the starred list the source chat is not on screen, and the
-    // private reply starts from the group the reader is looking at.
-    if !matches!(origin, MenuOrigin::List)
-        && message.private_reply_recipient().is_some()
+    let context_link = ui
+        .ctx()
+        .data(|data| data.get_temp::<String>(context_link_id(ui.layer_id().id)));
+    if let Some(url) = context_link
+        && item(ui, Icon::Copy, &crate::i18n::gettext(view.locale, "Copy link"))
+    {
+        actions.push(Action::CopyText(url));
+    }
+    let copy_plain = copyable_text(&message.content).map(|text| {
+        let mentions = mentions_of(view, message);
+        markup::plain(&text, &mentions)
+    });
+    if let Some(plain) = &copy_plain {
+        let is_caption = matches!(
+            message.content,
+            Content::Image { .. } | Content::Video { .. } | Content::Document { .. }
+        );
+        let copy_label = if is_caption {
+            crate::i18n::gettext(view.locale, "Copy caption")
+        } else {
+            crate::i18n::gettext(view.locale, "Copy text")
+        };
+        if item(ui, Icon::Copy, copy_label.as_ref()) {
+            actions.push(Action::CopyText(plain.clone()));
+        }
+    }
+    if let Content::Image { media, .. } = &message.content
+        && let Some(path) = &media.path
+        && item(ui, Icon::Copy, &crate::i18n::gettext(view.locale, "Copy image"))
+    {
+        actions.push(Action::CopyImage(path.clone()));
+    }
+    if crate::app::can_select(&message.content)
         && item(
             ui,
-            Icon::Reply,
-            &crate::i18n::gettext(view.locale, "Reply privately"),
+            Icon::Forward,
+            &crate::i18n::gettext(view.locale, "Forward"),
         )
     {
-        actions.push(Action::ReplyPrivately {
-            chat: chat.clone(),
-            message: message.id.clone(),
-        });
+        actions.push(forward_action(chat, &message.id));
     }
     let starred = view.starred.is_some_and(|ids| ids.contains(&message.id));
     let star_label = if starred {
@@ -8171,43 +8207,18 @@ fn context_menu(
             pinned: !pinned,
         });
     }
-    if crate::app::can_select(&message.content)
-        && item(
-            ui,
-            Icon::Forward,
-            &crate::i18n::gettext(view.locale, "Forward"),
-        )
-    {
-        actions.push(forward_action(chat, &message.id));
-    }
-    if matches!(message.content, Content::Audio { .. })
-        && item(
-            ui,
-            Icon::Mic,
-            &crate::i18n::gettext(view.locale, "Forward as recorded voice note…"),
-        )
-    {
-        actions.push(Action::GbForwardAudioAsVoice {
-            chat: chat.clone(),
-            message: message.id.clone(),
-        });
-    }
-    // A photo opens the viewer on its own click; a clip plays in its bubble
-    // there, so this is how the album is reached from a chat that holds no
-    // pictures.
-    if let Some(path) = viewer_file(message)
-        && item(
-            ui,
-            Icon::Maximize,
-            &crate::i18n::gettext(view.locale, "Open in the viewer"),
-        )
-    {
-        actions.push(Action::PreviewImage {
-            path: path.to_owned(),
-            chat: chat.clone(),
-            message: message.id.clone(),
-            card: None,
-        });
+    let age = view.now - message.timestamp;
+    let can_edit = message.from_me
+        && matches!(message.content, Content::Text { .. })
+        && age <= crate::app::EDIT_WINDOW.as_secs() as i64;
+    if can_edit && item(ui, Icon::Pencil, &crate::i18n::gettext(view.locale, "Edit")) {
+        if matches!(origin, MenuOrigin::List) {
+            actions.push(Action::OpenMessage {
+                chat: chat.clone(),
+                message: message.id.clone(),
+            });
+        }
+        actions.push(Action::Edit(message.id.clone()));
     }
     if crate::app::can_select(&message.content)
         && item(
@@ -8224,9 +8235,99 @@ fn context_menu(
         }
         actions.push(Action::SelectMessage(message.id.clone()));
     }
-    // What else a pointer reaches in the bubble, above Copy, in a menu the
-    // keys opened: a card's buttons, the quote, the sender. A disabled entry
-    // takes no focus, as its row in the bubble.
+
+    // Direct media / document action (at most 1-2 rows at top level).
+    if let Some(path) = viewer_file(message)
+        && item(
+            ui,
+            Icon::Maximize,
+            &crate::i18n::gettext(view.locale, "Open in the viewer"),
+        )
+    {
+        actions.push(Action::PreviewImage {
+            path: path.to_owned(),
+            chat: chat.clone(),
+            message: message.id.clone(),
+            card: None,
+        });
+    }
+    if let Some(media) = message.content.media() {
+        match &media.path {
+            Some(path) => {
+                if let Content::Document { file_name, .. } = &message.content
+                    && (crate::pdf_viewer::is_pdf_path(path)
+                        || crate::pdf_viewer::is_quick_previewable(path))
+                {
+                    let label = if crate::pdf_viewer::is_pdf_path(path) {
+                        crate::i18n::gettext(view.locale, "Read PDF")
+                    } else {
+                        crate::i18n::gettext(view.locale, "Preview")
+                    };
+                    if item(ui, Icon::FileText, label.as_ref()) {
+                        actions.push(Action::OpenDocument {
+                            path: path.clone(),
+                            file_name: file_name.clone(),
+                            chat: chat.clone(),
+                            message: message.id.clone(),
+                            sender: message.sender.clone(),
+                            timestamp: message.timestamp,
+                        });
+                    }
+                }
+                if widgets::menu_item(
+                    ui,
+                    &palette,
+                    Some(Icon::Download),
+                    &crate::i18n::gettext(view.locale, "Save as…"),
+                ) {
+                    actions.push(Action::SaveAttachmentAs {
+                        path: path.clone(),
+                        name: attachment_name(&message.content, path),
+                    });
+                }
+            }
+            None => {
+                let downloading = matches!(media.state, MediaState::Downloading);
+                if widgets::menu_item_enabled(
+                    ui,
+                    &palette,
+                    Some(Icon::Download),
+                    &if downloading {
+                        crate::i18n::gettext(view.locale, "Downloading…")
+                    } else {
+                        crate::i18n::gettext(view.locale, "Download")
+                    },
+                    !downloading,
+                ) {
+                    actions.push(Action::Download {
+                        manual: true,
+                        card: None,
+                        chat: chat.clone(),
+                        message: message.id.clone(),
+                    });
+                }
+            }
+        }
+    }
+    if let Content::Sticker { media, .. } = &message.content
+        && let Some(path) = &media.path
+        && path.extension().is_none_or(|extension| extension != "was")
+        && widgets::menu_item(
+            ui,
+            &palette,
+            Some(Icon::Star),
+            &crate::i18n::gettext(view.locale, "Add to favorites"),
+        )
+    {
+        actions.push(Action::SaveSticker(path.clone()));
+    }
+    if let Content::Audio { media, .. } = &message.content
+        && media.path.is_some()
+    {
+        speed_menu_row(ui, view, message, actions);
+    }
+
+    // What else a pointer reaches in the bubble, in a menu the keys opened.
     let keys_menu = ui
         .ctx()
         .data(|data| data.get_temp::<bool>(keys_menu_id(ui.layer_id().id)))
@@ -8239,9 +8340,6 @@ fn context_menu(
     if !entries.is_empty() {
         widgets::menu_separator(ui, &palette);
         for entry in entries {
-            // Hover text is out of a screen reader's reach, so an unavailable
-            // entry says why in its name, translated; the hover text stays
-            // as the bubble shows it.
             let accessible = match entry.hint {
                 Some(hint) if !entry.enabled => crate::a11y::fill(
                     &crate::i18n::gettext(view.locale, "{option}, unavailable: {reason}"),
@@ -8272,103 +8370,210 @@ fn context_menu(
                 actions.push(action);
             }
         }
-        widgets::menu_separator(ui, &palette);
     }
-    let context_link = ui
-        .ctx()
-        .data(|data| data.get_temp::<String>(context_link_id(ui.layer_id().id)));
-    if let Some(url) = context_link
-        && widgets::menu_item(
-            ui,
-            &palette,
-            Some(Icon::Copy),
-            &crate::i18n::gettext(view.locale, "Copy link"),
+
+    // Compact "More actions" submenu keeps secondary, Plus, reminder, export,
+    // and info actions cleanly tucked away so the main menu stays concise.
+    widgets::menu_separator(ui, &palette);
+    let more_label = crate::i18n::gettext(view.locale, "More actions");
+    egui::containers::menu::SubMenuButton::new(more_label.as_ref())
+        .config(
+            egui::containers::menu::MenuConfig::new()
+                .style(egui::style::StyleModifier::default()),
         )
-    {
-        actions.push(Action::CopyText(url));
-    }
-    if let Some(text) = copyable_text(&message.content) {
-        let mentions = mentions_of(view, message);
-        let plain = markup::plain(&text, &mentions);
-        let is_caption = matches!(
-            message.content,
-            Content::Image { .. } | Content::Video { .. } | Content::Document { .. }
-        );
-        let copy_label = if is_caption {
-            crate::i18n::gettext(view.locale, "Copy caption")
-        } else {
-            crate::i18n::gettext(view.locale, "Copy text")
-        };
-        if widgets::menu_item(ui, &palette, Some(Icon::Copy), copy_label.as_ref()) {
-            actions.push(Action::CopyText(plain.clone()));
-        }
-        if widgets::menu_item(
-            ui,
-            &palette,
-            Some(Icon::FileText),
-            &crate::i18n::gettext(view.locale, "Copy excerpt…"),
-        ) {
-            actions.push(Action::ShowDialog(Dialog::GbSelectText(plain.clone())));
-        }
-        if view.gb_translator_enabled
-            && !plain.trim().is_empty()
-            && widgets::menu_item(
+        .ui(ui, |ui| {
+            ui.set_min_width(210.0);
+            if !matches!(origin, MenuOrigin::List)
+                && message.private_reply_recipient().is_some()
+                && widgets::menu_item(
+                    ui,
+                    &palette,
+                    Some(Icon::Reply),
+                    &crate::i18n::gettext(view.locale, "Reply privately"),
+                )
+            {
+                actions.push(Action::ReplyPrivately {
+                    chat: chat.clone(),
+                    message: message.id.clone(),
+                });
+                ui.close();
+            }
+            if let Some(plain) = &copy_plain {
+                if widgets::menu_item(
+                    ui,
+                    &palette,
+                    Some(Icon::FileText),
+                    &crate::i18n::gettext(view.locale, "Copy excerpt…"),
+                ) {
+                    actions.push(Action::ShowDialog(Dialog::GbSelectText(plain.clone())));
+                    ui.close();
+                }
+                if view.gb_translator_enabled
+                    && !plain.trim().is_empty()
+                    && widgets::menu_item(
+                        ui,
+                        &palette,
+                        Some(Icon::Info),
+                        &crate::i18n::gettext(view.locale, "Translate message"),
+                    )
+                {
+                    actions.push(Action::GbTranslateMessage {
+                        chat: chat.clone(),
+                        message_id: message.id.clone(),
+                        text: plain.clone(),
+                    });
+                    ui.close();
+                }
+            }
+            if !matches!(message.content, Content::Revoked) {
+                let preview =
+                    copyable_text(&message.content).unwrap_or_else(|| message.content.summary());
+                let remind_label = crate::i18n::gettext(view.locale, "Remind me");
+                egui::containers::menu::SubMenuButton::new(remind_label.as_ref()).ui(ui, |ui| {
+                    ui.set_min_width(170.0);
+                    for (raw_label, secs) in [
+                        ("Remind in 15 min", 15 * 60),
+                        ("Remind in 1 hour", 60 * 60),
+                        ("Remind tomorrow", 24 * 60 * 60),
+                    ] {
+                        if widgets::menu_item(
+                            ui,
+                            &palette,
+                            Some(Icon::Clock),
+                            &crate::i18n::gettext(view.locale, raw_label),
+                        ) {
+                            actions.push(Action::GbAddReminder {
+                                chat: chat.clone(),
+                                message_id: message.id.clone(),
+                                preview: preview.clone(),
+                                delay_secs: secs,
+                            });
+                            ui.close();
+                        }
+                    }
+                });
+            }
+            if matches!(message.content, Content::Audio { .. })
+                && widgets::menu_item(
+                    ui,
+                    &palette,
+                    Some(Icon::Mic),
+                    &crate::i18n::gettext(view.locale, "Forward as recorded voice note…"),
+                )
+            {
+                actions.push(Action::GbForwardAudioAsVoice {
+                    chat: chat.clone(),
+                    message: message.id.clone(),
+                });
+                ui.close();
+            }
+            if let Content::Sticker { media, audio, .. } = &message.content
+                && let Some(path) = &media.path
+            {
+                if audio.is_some()
+                    && widgets::menu_item(
+                        ui,
+                        &palette,
+                        Some(Icon::Sticker),
+                        &crate::i18n::gettext(view.locale, "Enlarge sticker"),
+                    )
+                {
+                    actions.push(Action::PreviewSticker(path.clone()));
+                    ui.close();
+                }
+                if path.extension().is_none_or(|extension| extension != "was") {
+                    if widgets::menu_item(
+                        ui,
+                        &palette,
+                        Some(Icon::Download),
+                        &crate::i18n::gettext(view.locale, "Save sticker (PNG)"),
+                    ) {
+                        actions.push(Action::GbExportSticker {
+                            path: path.clone(),
+                            as_png: true,
+                        });
+                        ui.close();
+                    }
+                    if widgets::menu_item(
+                        ui,
+                        &palette,
+                        Some(Icon::Download),
+                        &crate::i18n::gettext(view.locale, "Save sticker (WebP)"),
+                    ) {
+                        actions.push(Action::GbExportSticker {
+                            path: path.clone(),
+                            as_png: false,
+                        });
+                        ui.close();
+                    }
+                }
+            }
+            if let Some(media) = message.content.media()
+                && let Some(path) = &media.path
+            {
+                let open = if matches!(message.content, Content::Video { gif: false, .. }) {
+                    crate::i18n::gettext(view.locale, "Open in system player")
+                } else {
+                    crate::i18n::gettext(view.locale, "Open externally")
+                };
+                if widgets::menu_item(ui, &palette, Some(Icon::ExternalLink), &open) {
+                    actions.push(Action::OpenFile(path.clone()));
+                    ui.close();
+                }
+                if let Some(folder) = path.parent()
+                    && widgets::menu_item(
+                        ui,
+                        &palette,
+                        Some(Icon::FileText),
+                        &crate::i18n::gettext(view.locale, "Show in folder"),
+                    )
+                {
+                    actions.push(Action::OpenFolder(folder.to_path_buf()));
+                    ui.close();
+                }
+            }
+            widgets::menu_separator(ui, &palette);
+            if has_message_info(message)
+                && widgets::menu_item(
+                    ui,
+                    &palette,
+                    Some(Icon::Info),
+                    &crate::i18n::gettext(view.locale, "Message info"),
+                )
+            {
+                actions.push(Action::ShowDialog(Dialog::MessageInfo {
+                    chat: chat.clone(),
+                    message: message.id.clone(),
+                }));
+                ui.close();
+            }
+            if widgets::menu_item_enabled(
                 ui,
                 &palette,
-                Some(Icon::Info),
-                &crate::i18n::gettext(view.locale, "Translate message"),
-            )
-        {
-            actions.push(Action::GbTranslateMessage {
-                chat: chat.clone(),
-                message_id: message.id.clone(),
-                text: plain,
-            });
-        }
-    }
-    if !matches!(message.content, Content::Revoked) {
-        let preview = copyable_text(&message.content).unwrap_or_else(|| message.content.summary());
-        for (raw_label, secs) in [
-            ("Remind in 15 min", 15 * 60),
-            ("Remind in 1 hour", 60 * 60),
-            ("Remind tomorrow", 24 * 60 * 60),
-        ] {
+                Some(Icon::Refresh),
+                &crate::i18n::gettext(view.locale, "Reload earlier messages"),
+                view.connected && !matches!(message.status, Delivery::Pending | Delivery::Failed),
+            ) {
+                actions.push(Action::ReloadHistory {
+                    chat: chat.clone(),
+                    message: message.id.clone(),
+                });
+                ui.close();
+            }
             if widgets::menu_item(
                 ui,
                 &palette,
-                Some(Icon::Clock),
-                &crate::i18n::gettext(view.locale, raw_label),
+                Some(Icon::Copy),
+                &crate::i18n::gettext(view.locale, "Copy message ID"),
             ) {
-                actions.push(Action::GbAddReminder {
-                    chat: chat.clone(),
-                    message_id: message.id.clone(),
-                    preview: preview.clone(),
-                    delay_secs: secs,
-                });
+                actions.push(Action::CopyText(message.id.clone()));
+                ui.close();
             }
-        }
-    }
-    let age = view.now - message.timestamp;
-    let can_edit = message.from_me
-        && matches!(message.content, Content::Text { .. })
-        && age <= crate::app::EDIT_WINDOW.as_secs() as i64;
+        });
+
+    // Destructive actions cleanly separated at the bottom.
+    widgets::menu_separator(ui, &palette);
     let can_revoke = revoke_blocker(message, view.now).is_none();
-    if can_edit
-        && widgets::menu_item(
-            ui,
-            &palette,
-            Some(Icon::Pencil),
-            &crate::i18n::gettext(view.locale, "Edit"),
-        )
-    {
-        if matches!(origin, MenuOrigin::List) {
-            actions.push(Action::OpenMessage {
-                chat: chat.clone(),
-                message: message.id.clone(),
-            });
-        }
-        actions.push(Action::Edit(message.id.clone()));
-    }
     if can_revoke
         && widgets::menu_item(
             ui,
@@ -8395,155 +8600,6 @@ fn context_menu(
     });
     if delete_for_me.clicked() {
         actions.push(delete_for_me_action(chat, &message.id));
-    }
-    if let Content::Sticker { media, audio, .. } = &message.content
-        && let Some(path) = &media.path
-    {
-        if audio.is_some()
-            && widgets::menu_item(ui, &palette, Some(Icon::Sticker), "Ampliar figurinha")
-        {
-            actions.push(Action::PreviewSticker(path.clone()));
-        }
-        if path.extension().is_none_or(|extension| extension != "was") {
-            if widgets::menu_item(
-                ui,
-                &palette,
-                Some(Icon::Star),
-                &crate::i18n::gettext(view.locale, "Add to favorites"),
-            ) {
-                actions.push(Action::SaveSticker(path.clone()));
-            }
-            if widgets::menu_item(
-                ui,
-                &palette,
-                Some(Icon::Download),
-                &crate::i18n::gettext(view.locale, "Save sticker (PNG)"),
-            ) {
-                actions.push(Action::GbExportSticker {
-                    path: path.clone(),
-                    as_png: true,
-                });
-            }
-            if widgets::menu_item(
-                ui,
-                &palette,
-                Some(Icon::Download),
-                &crate::i18n::gettext(view.locale, "Save sticker (WebP)"),
-            ) {
-                actions.push(Action::GbExportSticker {
-                    path: path.clone(),
-                    as_png: false,
-                });
-            }
-        }
-    }
-    if let Some(media) = message.content.media() {
-        match &media.path {
-            Some(path) => {
-                let open = if matches!(message.content, Content::Video { gif: false, .. }) {
-                    crate::i18n::gettext(view.locale, "Open in system player")
-                } else {
-                    crate::i18n::gettext(view.locale, "Open file")
-                };
-                if widgets::menu_item(ui, &palette, Some(Icon::ExternalLink), &open) {
-                    actions.push(Action::OpenFile(path.clone()));
-                }
-                if matches!(message.content, Content::Image { .. })
-                    && widgets::menu_item(
-                        ui,
-                        &palette,
-                        Some(Icon::Copy),
-                        &crate::i18n::gettext(view.locale, "Copy image"),
-                    )
-                {
-                    actions.push(Action::CopyImage(path.clone()));
-                }
-                if widgets::menu_item(
-                    ui,
-                    &palette,
-                    Some(Icon::Download),
-                    &crate::i18n::gettext(view.locale, "Save as…"),
-                ) {
-                    actions.push(Action::SaveAttachmentAs {
-                        path: path.clone(),
-                        name: attachment_name(&message.content, path),
-                    });
-                }
-                if let Some(folder) = path.parent()
-                    && widgets::menu_item(
-                        ui,
-                        &palette,
-                        Some(Icon::FileText),
-                        &crate::i18n::gettext(view.locale, "Show in folder"),
-                    )
-                {
-                    actions.push(Action::OpenFolder(folder.to_path_buf()));
-                }
-            }
-            None => {
-                let downloading = matches!(media.state, MediaState::Downloading);
-                if widgets::menu_item_enabled(
-                    ui,
-                    &palette,
-                    Some(Icon::Download),
-                    &if downloading {
-                        crate::i18n::gettext(view.locale, "Downloading…")
-                    } else {
-                        crate::i18n::gettext(view.locale, "Download")
-                    },
-                    !downloading,
-                ) {
-                    actions.push(Action::Download {
-                        manual: true,
-                        card: None,
-                        chat: chat.clone(),
-                        message: message.id.clone(),
-                    });
-                }
-            }
-        }
-    }
-    if let Content::Audio { media, .. } = &message.content
-        && media.path.is_some()
-    {
-        speed_menu_row(ui, view, message, actions);
-    }
-    widgets::menu_separator(ui, &palette);
-    // The menu holds actions only. Sent, delivery, and read times, per member
-    // in a group, live in "Message info".
-    if has_message_info(message)
-        && widgets::menu_item(
-            ui,
-            &palette,
-            Some(Icon::Info),
-            &crate::i18n::gettext(view.locale, "Message info"),
-        )
-    {
-        actions.push(Action::ShowDialog(Dialog::MessageInfo {
-            chat: chat.clone(),
-            message: message.id.clone(),
-        }));
-    }
-    if widgets::menu_item_enabled(
-        ui,
-        &palette,
-        Some(Icon::Refresh),
-        &crate::i18n::gettext(view.locale, "Reload earlier messages"),
-        view.connected && !matches!(message.status, Delivery::Pending | Delivery::Failed),
-    ) {
-        actions.push(Action::ReloadHistory {
-            chat: chat.clone(),
-            message: message.id.clone(),
-        });
-    }
-    // The id helps when looking a message up for a bug report.
-    if widgets::menu_item(
-        ui,
-        &palette,
-        Some(Icon::Copy),
-        &crate::i18n::gettext(view.locale, "Copy message ID"),
-    ) {
-        actions.push(Action::CopyText(message.id.clone()));
     }
 }
 
@@ -9709,7 +9765,10 @@ fn content(
                         {
                             theme::text(
                                 ui,
-                                "Para receber mídias de visualização única ao vivo no PC, ative o modo Android em Configurações > GB e refaça o pareamento.",
+                                crate::i18n::gettext(
+                                    view.locale,
+                                    "To receive view-once media on PC, enable Android mode in Settings > Plus tools and re-link.",
+                                ),
                                 theme::regular(11.5),
                                 palette.dim,
                             );
@@ -11957,8 +12016,8 @@ fn sticker_audio_control(
     }
     let tooltip = match &audio.state {
         MediaState::Failed(error) => error.as_str(),
-        _ if playing => "Pausar áudio da figurinha",
-        _ => "Tocar áudio da figurinha",
+        _ if playing => "Pause sticker audio",
+        _ => "Play sticker audio",
     };
     response.on_hover_text(tooltip);
     badge_clicked

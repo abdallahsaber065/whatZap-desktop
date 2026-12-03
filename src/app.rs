@@ -4586,7 +4586,11 @@ impl App {
                                 crate::i18n::pgettext(self.locale, "notification", "New message")
                                     .into_owned()
                             } else {
-                                "Contato monitorado está online no WhatsApp".into()
+                                crate::i18n::gettext(
+                                    self.locale,
+                                    "Watched contact is online on WhatsApp",
+                                )
+                                .into_owned()
                             };
                             let picture = if hide_sender {
                                 None
@@ -5441,10 +5445,13 @@ impl App {
                     self.update_dismissed_version.as_deref() == Some(notice.version.as_str());
                 self.update = Some(notice.clone());
                 if changed {
-                    self.toast(format!(
-                        "Nova versão do ZapFast Plus ({}) disponível",
-                        notice.version
-                    ));
+                    self.toast(
+                        crate::i18n::gettext(
+                            self.locale,
+                            "New version of ZapFast Plus ({version}) available",
+                        )
+                        .replace("{version}", &notice.version),
+                    );
                 }
                 if !dismissed && !self.show_update {
                     self.show_update = true;
@@ -9960,11 +9967,15 @@ impl App {
                     if !trimmed.is_empty() {
                         self.send_text(jid, trimmed.to_owned(), None);
                     }
-                    self.toast("Conversa aberta pelo número");
+                    self.toast(crate::i18n::gettext(
+                        self.locale,
+                        "Chat opened by phone number",
+                    ));
                 } else {
-                    self.toast_error(
-                        "Número inválido. Inclua DDI + DDD + número (ex.: 5511999998888).",
-                    );
+                    self.toast_error(crate::i18n::gettext(
+                        self.locale,
+                        "Invalid number. Include country code and number (e.g., 15551234567).",
+                    ));
                 }
             }
             Action::GbTranslateMessage {
@@ -10132,15 +10143,27 @@ impl App {
                 self.mark_settings_dirty();
                 let name = self.display_name(&chat);
                 if watching {
-                    self.toast(format!("Você será avisado quando {name} ficar online"));
+                    self.toast(
+                        crate::i18n::gettext(
+                            self.locale,
+                            "You will be notified when {name} comes online",
+                        )
+                        .replace("{name}", &name),
+                    );
                 } else {
-                    self.toast(format!("Alerta de online removido para {name}"));
+                    self.toast(
+                        crate::i18n::gettext(self.locale, "Online alert removed for {name}")
+                            .replace("{name}", &name),
+                    );
                 }
             }
             Action::GbSetChatWallpaper { chat, color, image } => {
                 if color.is_none() && image.is_none() {
                     self.settings.gb.chat_wallpapers.remove(&chat);
-                    self.toast("Papel de parede da conversa restaurado para o padrão");
+                    self.toast(crate::i18n::gettext(
+                        self.locale,
+                        "Chat wallpaper restored to default",
+                    ));
                 } else {
                     self.settings
                         .gb
@@ -11540,7 +11563,10 @@ impl App {
                     if self.settings.gb.unlimited_local_pins {
                         self.settings.gb.toggle_local_pin(&chat);
                         self.mark_settings_dirty();
-                        self.toast("Conversa fixada localmente (além do limite de 3 do WhatsApp)");
+                        self.toast(crate::i18n::gettext(
+                            self.locale,
+                            "Chat pinned locally (beyond WhatsApp's 3-pin limit)",
+                        ));
                         return;
                     }
                     self.toast(format!("You can only pin {} chats", self.pin_limit));
@@ -12053,6 +12079,10 @@ impl App {
             Action::CloseInfo => {
                 self.close_info();
                 self.refocus_composer(ctx);
+            }
+            Action::ToggleInfoFullView => {
+                self.settings.info_full_view = !self.settings.info_full_view;
+                self.save_settings();
             }
             Action::ShowInfo(view) => {
                 if let Some(info) = self.info.as_mut() {
@@ -13420,7 +13450,8 @@ impl App {
     /// Shows the playing video's frames, stops it once its chat is left, and
     /// hands a video it cannot decode to the system player.
     fn tick_video(&mut self, ctx: &egui::Context) {
-        let status_video = matches!(self.dialog, Some(Dialog::GbStatuses))
+        let on_status = self.page == Page::Status || matches!(self.dialog, Some(Dialog::GbStatuses));
+        let status_video = on_status
             && self
                 .video
                 .message()
@@ -13441,9 +13472,7 @@ impl App {
         }
         // Larger frames while the viewer shows the clip, the bubble's size
         // otherwise. Only a clip on the viewer plays while it is open.
-        self.video.set_expanded(
-            self.image_preview.is_some() || matches!(self.dialog, Some(Dialog::GbStatuses)),
-        );
+        self.video.set_expanded(self.image_preview.is_some() || on_status);
         let active_msg = self.video.message().map(str::to_owned);
         if let Some(crate::video::Notice::Unsupported(path)) = self.video.poll(ctx) {
             if status_video {
@@ -15221,15 +15250,24 @@ impl App {
                             });
                         }
                         if queued > 0 {
-                            self.toast(format!(
-                                "{copied} mídia(s) salva(s) em {}; baixando mais {queued} pendente(s)",
-                                folder.display()
-                            ));
+                            self.toast(
+                                crate::i18n::gettext(
+                                    self.locale,
+                                    "{copied} media file(s) saved to {folder}; downloading {queued} pending",
+                                )
+                                .replace("{copied}", &copied.to_string())
+                                .replace("{folder}", &folder.display().to_string())
+                                .replace("{queued}", &queued.to_string()),
+                            );
                         } else {
-                            self.toast(format!(
-                                "{copied} mídia(s) exportada(s) para {}",
-                                folder.display()
-                            ));
+                            self.toast(
+                                crate::i18n::gettext(
+                                    self.locale,
+                                    "{copied} media file(s) exported to {folder}",
+                                )
+                                .replace("{copied}", &copied.to_string())
+                                .replace("{folder}", &folder.display().to_string()),
+                            );
                         }
                     }
                     crate::gb::GbBgEvent::ChatWallpaperPicked { chat, path } => {

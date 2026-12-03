@@ -281,143 +281,195 @@ fn draw_grid_card(
     actions: &mut Vec<Action>,
 ) {
     let cat = FileCategory::classify(&row.file_name, &row.mime);
+    let inner_w = (width - 20.0).max(150.0);
     let resp = Frame::new()
         .fill(palette.panel)
         .stroke(Stroke::new(1.0, palette.outline))
         .corner_radius(CornerRadius::same(12))
         .inner_margin(Margin::same(10))
         .show(ui, |ui| {
-            ui.set_width(width - 20.0);
-            // Preview header area (PDF page-1 thumbnail or stylized type banner).
-            let preview_h = 112.0;
-            let (preview_rect, preview_resp) =
-                ui.allocate_exact_size(vec2(ui.available_width(), preview_h), Sense::click());
-            ui.painter()
-                .rect_filled(preview_rect, CornerRadius::same(8), palette.surface);
+            // Parent row is `ui.horizontal`, so switch explicitly to vertical
+            // stacking for the card contents (preview -> title -> meta -> actions).
+            ui.vertical(|ui| {
+                ui.set_width(inner_w);
+                ui.spacing_mut().item_spacing.y = 4.0;
 
-            if let Some(thumb) = row.thumbnail.as_deref()
-                && !thumb.is_empty()
-            {
-                let uri = super::conversation::thumbnail_uri(
-                    ui.ctx(),
-                    &row.chat,
-                    &row.message_id,
-                    thumb,
-                );
-                egui::Image::new(uri)
-                    .fit_to_exact_size(preview_rect.size())
-                    .corner_radius(CornerRadius::same(8))
-                    .paint_at(ui, preview_rect);
-            } else {
-                let badge = Rect::from_center_size(preview_rect.center(), vec2(58.0, 38.0));
+                // Preview header area (PDF page-1 thumbnail or clean type banner).
+                let preview_h = 116.0;
+                let (preview_rect, preview_resp) =
+                    ui.allocate_exact_size(vec2(inner_w, preview_h), Sense::click());
                 ui.painter()
-                    .rect_filled(badge, CornerRadius::same(8), cat.badge_color());
-                ui.painter().text(
-                    badge.center(),
-                    egui::Align2::CENTER_CENTER,
-                    cat.badge(),
-                    theme::bold(14.0),
-                    Color32::WHITE,
-                );
-            }
+                    .rect_filled(preview_rect, CornerRadius::same(8), palette.surface);
 
-            // Corner type pill on preview.
-            let pill = Rect::from_min_size(preview_rect.min + vec2(8.0, 8.0), vec2(40.0, 20.0));
-            ui.painter()
-                .rect_filled(pill, CornerRadius::same(5), cat.badge_color());
-            ui.painter().text(
-                pill.center(),
-                egui::Align2::CENTER_CENTER,
-                cat.badge(),
-                theme::bold(10.0),
-                Color32::WHITE,
-            );
-
-            if preview_resp
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .clicked()
-            {
-                push_primary_file_action(row, actions);
-            }
-
-            ui.add_space(8.0);
-            let title = widgets::line(
-                ui,
-                &row.file_name,
-                theme::semibold(13.0),
-                palette.text,
-                ui.available_width(),
-                1,
-            );
-            title.paint_in(ui, palette.text);
-
-            let mut detail = Vec::new();
-            if let Some(pages) = row.pages.filter(|&p| p > 0) {
-                detail.push(format!("{pages}p"));
-            }
-            detail.push(crate::util::bytes(row.size));
-            detail.push(crate::util::chat_stamp(locale, row.timestamp));
-            theme::text(ui, detail.join(" · "), theme::regular(11.5), palette.secondary);
-
-            let chat_line = widgets::line(
-                ui,
-                &row.chat_name,
-                theme::regular(11.5),
-                palette.dim,
-                ui.available_width(),
-                1,
-            );
-            chat_line.paint_in(ui, palette.dim);
-
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                let open_label = if row.path.is_some() {
-                    if crate::pdf_viewer::is_pdf_path(row.path.as_deref().unwrap()) {
-                        "Read PDF"
-                    } else if crate::pdf_viewer::is_quick_previewable(row.path.as_deref().unwrap()) {
-                        "Preview"
-                    } else {
-                        "Open"
-                    }
+                let has_thumb = row.thumbnail.as_deref().is_some_and(|t| !t.is_empty());
+                if let Some(thumb) = row.thumbnail.as_deref()
+                    && !thumb.is_empty()
+                {
+                    let uri = super::conversation::thumbnail_uri(
+                        ui.ctx(),
+                        &row.chat,
+                        &row.message_id,
+                        thumb,
+                    );
+                    egui::Image::new(uri)
+                        .fit_to_exact_size(preview_rect.size())
+                        .corner_radius(CornerRadius::same(8))
+                        .paint_at(ui, preview_rect);
+                    // Subtle corner type pill over thumbnail.
+                    let pill = Rect::from_min_size(
+                        preview_rect.min + vec2(8.0, 8.0),
+                        vec2(38.0, 18.0),
+                    );
+                    ui.painter()
+                        .rect_filled(pill, CornerRadius::same(5), cat.badge_color());
+                    ui.painter().text(
+                        pill.center(),
+                        egui::Align2::CENTER_CENTER,
+                        cat.badge(),
+                        theme::bold(9.5),
+                        Color32::WHITE,
+                    );
                 } else {
-                    "Download"
-                };
-                if widgets::chip_button(ui, palette, open_label, row.path.is_some()).clicked() {
+                    // Clean centered document icon + single extension pill (no duplicate badge).
+                    let tint = cat.badge_color();
+                    ui.painter().rect_filled(
+                        preview_rect,
+                        CornerRadius::same(8),
+                        tint.gamma_multiply(0.10),
+                    );
+                    let icon_rect = Rect::from_center_size(
+                        preview_rect.center() - vec2(0.0, 12.0),
+                        Vec2::splat(34.0),
+                    );
+                    theme::paint_icon(ui, Icon::FileText, icon_rect, 28.0, tint);
+                    let badge = Rect::from_center_size(
+                        preview_rect.center() + vec2(0.0, 22.0),
+                        vec2(52.0, 22.0),
+                    );
+                    ui.painter()
+                        .rect_filled(badge, CornerRadius::same(6), tint);
+                    ui.painter().text(
+                        badge.center(),
+                        egui::Align2::CENTER_CENTER,
+                        cat.badge(),
+                        theme::bold(11.0),
+                        Color32::WHITE,
+                    );
+                }
+
+                if !has_thumb && row.path.is_some() {
+                    // Subtle downloaded indicator dot in top-right corner.
+                    let dot_center = preview_rect.right_top() + vec2(-10.0, 10.0);
+                    ui.painter()
+                        .circle_filled(dot_center, 4.0, palette.accent);
+                }
+
+                if preview_resp
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
                     push_primary_file_action(row, actions);
                 }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if theme::icon_button(
-                        ui,
-                        Icon::MessageCircle,
-                        15.0,
-                        palette.secondary,
-                        palette.text,
-                        "Jump to message",
-                    )
-                    .clicked()
-                    {
-                        actions.push(Action::OpenMessage {
-                            chat: row.chat.clone(),
-                            message: row.message_id.clone(),
+
+                ui.add_space(4.0);
+                let title = widgets::line(
+                    ui,
+                    &row.file_name,
+                    theme::semibold(13.0),
+                    palette.text,
+                    inner_w,
+                    1,
+                );
+                let (title_rect, title_resp) =
+                    ui.allocate_exact_size(vec2(inner_w, title.size().y.max(16.0)), Sense::hover());
+                title.paint(ui, title_rect.min, palette.text);
+                title_resp.on_hover_text(&row.file_name);
+
+                let mut detail = Vec::new();
+                if let Some(pages) = row.pages.filter(|&p| p > 0) {
+                    detail.push(format!("{pages}p"));
+                }
+                detail.push(crate::util::bytes(row.size));
+                detail.push(crate::util::chat_stamp(locale, row.timestamp));
+                let meta = widgets::line(
+                    ui,
+                    &detail.join(" · "),
+                    theme::regular(11.5),
+                    palette.secondary,
+                    inner_w,
+                    1,
+                );
+                meta.paint_in(ui, palette.secondary);
+
+                let chat_line = widgets::line(
+                    ui,
+                    &row.chat_name,
+                    theme::regular(11.5),
+                    palette.dim,
+                    inner_w,
+                    1,
+                );
+                chat_line.paint_in(ui, palette.dim);
+
+                ui.add_space(4.0);
+                ui.allocate_ui_with_layout(
+                    vec2(inner_w, 28.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        let open_label = if row.path.is_some() {
+                            if crate::pdf_viewer::is_pdf_path(row.path.as_deref().unwrap()) {
+                                crate::i18n::gettext(locale, "Read PDF")
+                            } else if crate::pdf_viewer::is_quick_previewable(
+                                row.path.as_deref().unwrap(),
+                            ) {
+                                crate::i18n::gettext(locale, "Preview")
+                            } else {
+                                crate::i18n::gettext(locale, "Open")
+                            }
+                        } else {
+                            crate::i18n::gettext(locale, "Download")
+                        };
+                        if widgets::chip_button(ui, palette, open_label.as_ref(), row.path.is_some())
+                            .clicked()
+                        {
+                            push_primary_file_action(row, actions);
+                        }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            if theme::icon_button(
+                                ui,
+                                Icon::MessageCircle,
+                                15.0,
+                                palette.secondary,
+                                palette.text,
+                                crate::i18n::gettext(locale, "Jump to message").as_ref(),
+                            )
+                            .clicked()
+                            {
+                                actions.push(Action::OpenMessage {
+                                    chat: row.chat.clone(),
+                                    message: row.message_id.clone(),
+                                });
+                            }
+                            if let Some(path) = &row.path
+                                && theme::icon_button(
+                                    ui,
+                                    Icon::Download,
+                                    15.0,
+                                    palette.secondary,
+                                    palette.text,
+                                    crate::i18n::gettext(locale, "Save copy as…").as_ref(),
+                                )
+                                .clicked()
+                            {
+                                actions.push(Action::SaveAttachmentAs {
+                                    path: path.clone(),
+                                    name: row.file_name.clone(),
+                                });
+                            }
                         });
-                    }
-                    if let Some(path) = &row.path
-                        && theme::icon_button(
-                            ui,
-                            Icon::Download,
-                            15.0,
-                            palette.secondary,
-                            palette.text,
-                            "Save copy as…",
-                        )
-                        .clicked()
-                    {
-                        actions.push(Action::SaveAttachmentAs {
-                            path: path.clone(),
-                            name: row.file_name.clone(),
-                        });
-                    }
-                });
+                    },
+                );
             });
         })
         .response;

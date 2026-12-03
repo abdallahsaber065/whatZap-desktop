@@ -79,7 +79,7 @@ impl Destination {
         match self {
             Self::Chats => chats && !app.show_archived && !app.locked_folder_open(),
             Self::Calls => app.page == Page::Calls,
-            Self::Status => matches!(app.dialog, Some(crate::model::Dialog::GbStatuses)),
+            Self::Status => app.page == Page::Status,
             Self::Files => app.page == Page::Files,
             Self::Starred => app.page == Page::Chats && app.show_starred,
             Self::Archived => chats && app.show_archived,
@@ -126,7 +126,9 @@ impl Destination {
                 }
             }
             Self::Status => {
-                actions.push(Action::ShowDialog(crate::model::Dialog::GbStatuses));
+                if app.page != Page::Status {
+                    actions.push(Action::Open(Page::Status));
+                }
             }
             Self::Files => {
                 if app.page != Page::Files {
@@ -365,56 +367,57 @@ fn plus_quick_menu_button(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
             );
         }
     }
-    let response = response.on_hover_text("Plus privacy & tools");
-    let popup_id = egui::Id::unique("rail-plus-tools-popup");
-    if response.clicked() {
-        egui::Popup::toggle_id(ui.ctx(), popup_id);
-    }
-    egui::Popup::from_response(&response)
-        .id(popup_id)
+    let response = response.on_hover_text(
+        crate::i18n::gettext(app.locale, "Plus privacy & tools").as_ref(),
+    );
+    egui::Popup::menu(&response)
         .align(egui::RectAlign::RIGHT_END)
-        .frame(
-            Frame::new()
-                .fill(palette.overlay)
-                .stroke(Stroke::new(1.0, palette.outline))
-                .corner_radius(egui::CornerRadius::same(10))
-                .inner_margin(Margin::same(6)),
-        )
+        .frame(widgets::menu_frame(palette))
         .show(|ui| {
             ui.set_min_width(220.0);
             let ghost_label = if app.settings.gb.ghost_mode {
-                "Ghost mode: On"
+                crate::i18n::gettext(app.locale, "Ghost mode: On")
             } else {
-                "Ghost mode: Off"
+                crate::i18n::gettext(app.locale, "Ghost mode: Off")
             };
-            if widgets::menu_item(ui, palette, Some(Icon::ShieldOff), ghost_label) {
+            if widgets::menu_item(ui, palette, Some(Icon::ShieldOff), ghost_label.as_ref()) {
                 app.actions.push(Action::GbToggleGhostMode);
                 ui.close();
             }
             let blur_label = if app.settings.gb.privacy_blur_mode {
-                "Privacy blur: On (Ctrl+Shift+B)"
+                crate::i18n::gettext(app.locale, "Privacy blur: On (Ctrl+Shift+B)")
             } else {
-                "Privacy blur: Off (Ctrl+Shift+B)"
+                crate::i18n::gettext(app.locale, "Privacy blur: Off (Ctrl+Shift+B)")
             };
-            if widgets::menu_item(ui, palette, Some(Icon::EyeOff), blur_label) {
+            if widgets::menu_item(ui, palette, Some(Icon::EyeOff), blur_label.as_ref()) {
                 app.actions.push(Action::GbTogglePrivacyBlur);
                 ui.close();
             }
             let dnd_label = if app.settings.gb.dnd_mode {
-                "Do Not Disturb: On"
+                crate::i18n::gettext(app.locale, "Do Not Disturb: On")
             } else {
-                "Do Not Disturb: Off"
+                crate::i18n::gettext(app.locale, "Do Not Disturb: Off")
             };
-            if widgets::menu_item(ui, palette, Some(Icon::BellOff), dnd_label) {
+            if widgets::menu_item(ui, palette, Some(Icon::BellOff), dnd_label.as_ref()) {
                 app.actions.push(Action::GbToggleDnd);
                 ui.close();
             }
-            ui.separator();
-            if widgets::menu_item(ui, palette, Some(Icon::Sticker), "Sticker maker") {
+            widgets::menu_separator(ui, palette);
+            if widgets::menu_item(
+                ui,
+                palette,
+                Some(Icon::Sticker),
+                crate::i18n::gettext(app.locale, "Sticker maker").as_ref(),
+            ) {
                 app.actions.push(Action::OpenStickerMaker);
                 ui.close();
             }
-            if widgets::menu_item(ui, palette, Some(Icon::Settings), "All Plus settings…") {
+            if widgets::menu_item(
+                ui,
+                palette,
+                Some(Icon::Settings),
+                crate::i18n::gettext(app.locale, "All Plus settings…").as_ref(),
+            ) {
                 app.actions.push(Action::SelectSettingsTab(
                     crate::model::SettingsTab::PlusTools,
                 ));
