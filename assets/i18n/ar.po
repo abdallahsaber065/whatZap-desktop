@@ -5419,3 +5419,78 @@ msgstr "تم تحديث خلفية الدردشة"
 
 msgid "Wallpaper image applied to this chat"
 msgstr "تم تطبيق صورة الخلفية على هذه الدردشة"
+
+msgid "Redo"
+msgstr "إعادة"
+
+msgid "Free"
+msgstr "حر"
+
+msgid "File"
+msgstr "ملف"
+
+msgid "Apply"
+msgstr "تطبيق"
+
+msgid "Audio muted on export (click to keep sound)"
+msgstr "الصوت مكتوم عند التصدير (انقر للاحتفاظ بالصوت)"
+
+msgid "Mute video audio"
+msgstr "كتم صوت الفيديو"
+
+msgid "Rotate video 90°"
+msgstr "تدوير الفيديو 90°"
+
+msgid "Reset video edits"
+msgstr "إعادة تعيين تعديلات الفيديو"
+
+msgid "{count} parts · {s}s"
+msgstr "{count} أجزاء · {s}ث"
+
+msgid "Video edits applied"
+msgstr "تم تطبيق تعديلات الفيديو"
+
+msgid "Photos & videos"
+msgstr "الصور والفيديوهات"
+
+msgid "Type a status"
+msgstr "اكتب حالة"
+
+msgid "Change font style"
+msgstr "تغيير نمط الخط"
+
+msgid "Status privacy"
+msgstr "خصوصية الحالة"
+
+msgid "Add a caption…"
+msgstr "أضف شرحاً…"
+
+msgid "Toggle 30s / 60s status video split"
+msgstr "التبديل بين تقسيم فيديو الحالة كل 30 أو 60 ثانية"
+
+msgid "Emerald"
+msgstr "زمردي"
+
+msgid "Ocean"
+msgstr "محيطي"
+
+msgid "Coral"
+msgstr "مرجاني"
+
+msgid "Amber"
+msgstr "كهرماني"
+
+msgid "Indigo"
+msgstr "نيلي"
+
+msgid "Slate"
+msgstr "رمادي داكن"
+
+msgid "My contacts"
+msgstr "جهات اتصالي"
+
+msgid "Purple"
+msgstr "بنفسجي"
+
+msgid "Teal"
+msgstr "فيروزي"

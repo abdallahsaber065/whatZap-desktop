@@ -6698,6 +6698,8 @@ impl Worker {
                 deleted_by_sender: false,
                 viewed: info.source.is_from_me,
                 viewers: Vec::new(),
+                background_argb: None,
+                font: crate::gb::StatusTextFont::Sans,
             };
             self.emit(Event::StatusUpdate(entry.clone()));
             if let Some(client) = self.client.clone() {
@@ -6748,6 +6750,8 @@ impl Worker {
                 deleted_by_sender: false,
                 viewed: info.source.is_from_me,
                 viewers: Vec::new(),
+                background_argb: None,
+                font: crate::gb::StatusTextFont::Sans,
             };
             self.emit(Event::StatusUpdate(entry.clone()));
             if let Some(client) = self.client.clone() {
@@ -6787,6 +6791,20 @@ impl Worker {
         if let Some(text) = base.text_content() {
             let trimmed = text.trim();
             if !trimmed.is_empty() {
+                let ext = base.extended_text_message.as_option();
+                let background_argb = ext.and_then(|e| e.background_argb);
+                let font = match ext.and_then(|e| e.font) {
+                    Some(wa::message::extended_text_message::FontType::SYSTEM_BOLD) => {
+                        crate::gb::StatusTextFont::Bold
+                    }
+                    Some(wa::message::extended_text_message::FontType::EXO2_EXTRABOLD) => {
+                        crate::gb::StatusTextFont::Heavy
+                    }
+                    Some(wa::message::extended_text_message::FontType::COURIERPRIME_BOLD) => {
+                        crate::gb::StatusTextFont::Mono
+                    }
+                    _ => crate::gb::StatusTextFont::Sans,
+                };
                 self.emit(Event::StatusUpdate(crate::gb::StatusEntry {
                     id,
                     sender,
@@ -6799,6 +6817,8 @@ impl Worker {
                     deleted_by_sender: false,
                     viewed: info.source.is_from_me,
                     viewers: Vec::new(),
+                    background_argb,
+                    font,
                 }));
             }
         }
@@ -10765,8 +10785,9 @@ impl Worker {
             Command::PublishStatusText {
                 text,
                 background_argb,
+                font,
                 audience,
-            } => self.publish_status_text(text, background_argb, audience),
+            } => self.publish_status_text(text, background_argb, font, audience),
             Command::PublishStatusMedia {
                 path,
                 caption,
@@ -15288,6 +15309,7 @@ impl Worker {
         &mut self,
         text: String,
         background_argb: Option<u32>,
+        font: crate::gb::StatusTextFont,
         audience: crate::gb::StatusAudienceSpec,
     ) {
         let trimmed = text.trim();
@@ -15313,7 +15335,19 @@ impl Worker {
         if let Some(prev) = self.status_publish_task.take() {
             prev.abort();
         }
-        let bg = background_argb.unwrap_or(0xFF1E6E4F);
+        let bg = background_argb.unwrap_or(crate::gb::STATUS_TEXT_BACKGROUNDS[0].0);
+        let wa_font = match font {
+            crate::gb::StatusTextFont::Sans => wa::message::extended_text_message::FontType::SYSTEM,
+            crate::gb::StatusTextFont::Bold => {
+                wa::message::extended_text_message::FontType::SYSTEM_BOLD
+            }
+            crate::gb::StatusTextFont::Heavy => {
+                wa::message::extended_text_message::FontType::EXO2_EXTRABOLD
+            }
+            crate::gb::StatusTextFont::Mono => {
+                wa::message::extended_text_message::FontType::COURIERPRIME_BOLD
+            }
+        };
         let text = trimmed.to_owned();
         let me = self.me();
         let events = self.events.clone();
@@ -15344,13 +15378,9 @@ impl Worker {
                 .with_device_freshness(whatsapp_rust::Freshness::Refresh);
             let result = match tokio::time::timeout(
                 Duration::from_secs(90),
-                client.status().send_text(
-                    &text,
-                    bg,
-                    wa::message::extended_text_message::FontType::SYSTEM,
-                    &recipients,
-                    options,
-                ),
+                client
+                    .status()
+                    .send_text(&text, bg, wa_font, &recipients, options),
             )
             .await
             {
@@ -15367,6 +15397,8 @@ impl Worker {
                         deleted_by_sender: false,
                         viewed: true,
                         viewers: Vec::new(),
+                        background_argb: Some(bg),
+                        font,
                     }));
                     Ok(1usize)
                 }
@@ -15525,6 +15557,8 @@ impl Worker {
                             deleted_by_sender: false,
                             viewed: true,
                             viewers: Vec::new(),
+                            background_argb: None,
+                            font: crate::gb::StatusTextFont::Sans,
                         }));
                         waker.wake();
                         if part < total {
@@ -15604,6 +15638,8 @@ impl Worker {
                         deleted_by_sender: false,
                         viewed: true,
                         viewers: Vec::new(),
+                        background_argb: None,
+                        font: crate::gb::StatusTextFont::Sans,
                     }));
                     Ok(1)
                 }

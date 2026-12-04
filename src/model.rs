@@ -2578,7 +2578,7 @@ pub enum PictureSource {
 }
 
 /// Active tool in the full-window picture editor before sending an attachment.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum PictureEditTool {
     #[default]
     Crop,
@@ -2623,6 +2623,52 @@ impl PictureStroke {
     }
 }
 
+/// Preset aspect ratios offered in the image cropper.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CropAspect {
+    #[default]
+    Free,
+    Square,
+    FourThree,
+    SixteenNine,
+}
+
+impl CropAspect {
+    /// Width/height ratio (`None` for freeform crop).
+    pub fn ratio(self) -> Option<(u32, u32)> {
+        match self {
+            Self::Free => None,
+            Self::Square => Some((1, 1)),
+            Self::FourThree => Some((4, 3)),
+            Self::SixteenNine => Some((16, 9)),
+        }
+    }
+
+    /// Computes the largest centered crop inside `(width, height)` matching this aspect.
+    pub fn centered_crop(self, width: u32, height: u32) -> PictureCrop {
+        let width = width.max(1);
+        let height = height.max(1);
+        let Some((rw, rh)) = self.ratio() else {
+            return PictureCrop::full(width, height);
+        };
+        let (cw, ch) = if u64::from(width) * u64::from(rh) >= u64::from(height) * u64::from(rw) {
+            let cw = ((u64::from(height) * u64::from(rw)) / u64::from(rh))
+                .clamp(1, u64::from(width)) as u32;
+            (cw, height)
+        } else {
+            let ch = ((u64::from(width) * u64::from(rh)) / u64::from(rw))
+                .clamp(1, u64::from(height)) as u32;
+            (width, ch)
+        };
+        PictureCrop {
+            x: (width - cw) / 2,
+            y: (height - ch) / 2,
+            width: cw,
+            height: ch,
+        }
+    }
+}
+
 /// A staged picture on its way to being cropped, drawn on, blurred and sent.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PictureEdit {
@@ -2638,12 +2684,16 @@ pub struct PictureEdit {
     pub turns: u8,
     /// Active editing tool (`Crop`, `Paint`, or `Blur`).
     pub tool: PictureEditTool,
+    /// Active crop aspect ratio preset.
+    pub aspect: CropAspect,
     /// Current RGBA color for the Paint brush.
     pub brush_color: [u8; 4],
     /// Brush diameter as a fraction of the picture's longest side (`0.008..=0.09`).
     pub brush_size_frac: f32,
     /// Freehand paint and blur strokes in rotated-picture pixel coordinates.
     pub strokes: Vec<PictureStroke>,
+    /// Undone strokes available for redo (`Ctrl+Y`).
+    pub redo_strokes: Vec<PictureStroke>,
 }
 
 impl PictureEdit {
@@ -2667,9 +2717,11 @@ impl PictureEdit {
             crop: PictureCrop::full(width, height),
             turns: 0,
             tool: PictureEditTool::Crop,
+            aspect: CropAspect::Free,
             brush_color: Self::DEFAULT_BRUSH_COLOR,
             brush_size_frac: Self::DEFAULT_BRUSH_SIZE_FRAC,
             strokes: Vec::new(),
+            redo_strokes: Vec::new(),
         }
     }
 
@@ -2683,9 +2735,39 @@ impl PictureEdit {
             crop: origin.crop,
             turns: origin.turns,
             tool: PictureEditTool::Crop,
+            aspect: CropAspect::Free,
             brush_color: Self::DEFAULT_BRUSH_COLOR,
             brush_size_frac: Self::DEFAULT_BRUSH_SIZE_FRAC,
             strokes: origin.strokes,
+            redo_strokes: Vec::new(),
+        }
+    }
+
+    /// Sets the initially active tool.
+    pub fn with_tool(mut self, tool: PictureEditTool) -> Self {
+        self.tool = tool;
+        self
+    }
+
+    /// Whether any crop, turn, or stroke differs from the original picture.
+    pub fn is_modified(&self) -> bool {
+        let (w, h) = self.displayed_size();
+        !self.turns.is_multiple_of(4)
+            || !self.strokes.is_empty()
+            || self.crop != PictureCrop::full(w, h)
+    }
+
+    /// Undoes the most recent stroke, pushing it to the redo stack.
+    pub fn undo(&mut self) {
+        if let Some(stroke) = self.strokes.pop() {
+            self.redo_strokes.push(stroke);
+        }
+    }
+
+    /// Re-applies the most recently undone stroke.
+    pub fn redo(&mut self) {
+        if let Some(stroke) = self.redo_strokes.pop() {
+            self.strokes.push(stroke);
         }
     }
 
@@ -2725,6 +2807,7 @@ impl PictureEdit {
             },
             crop,
             strokes,
+            redo_strokes: Vec::new(),
             ..self
         }
     }
@@ -2735,7 +2818,9 @@ impl PictureEdit {
         Self {
             crop: PictureCrop::full(self.width, self.height),
             turns: 0,
+            aspect: CropAspect::Free,
             strokes: Vec::new(),
+            redo_strokes: Vec::new(),
             ..self
         }
     }
@@ -4049,10 +4134,21 @@ pub enum Action {
     SetPendingViewOnce(bool),
     /// Opens the cropper on a staged picture.
     EditPicture(crate::app::AttachmentId),
+    /// Opens the picture editor directly on a specific tool (`Crop`, `Paint`, `Blur`).
+    EditPictureWithTool {
+        target: crate::app::AttachmentId,
+        tool: PictureEditTool,
+    },
     /// Keeps the crop and the turn, replacing the staged picture.
     ApplyPictureEdit,
     /// Closes the cropper, leaving the staged picture as it was.
     CancelPictureEdit,
+    /// Applies non-destructive trim/mute/rotate edits to a staged video attachment.
+    ApplyVideoEdit {
+        target: crate::app::AttachmentId,
+        source: PathBuf,
+        spec: crate::backend::video_edit::VideoEditSpec,
+    },
     /// Removes all pending attachments.
     ClearPending,
     /// Saves settings and forwards GB privacy/media flags to every worker.
@@ -4189,6 +4285,8 @@ pub enum Action {
     /// Publishes a text WhatsApp Status update (`status@broadcast`).
     GbPublishStatusText {
         text: String,
+        background_argb: Option<u32>,
+        font: crate::gb::StatusTextFont,
     },
     /// Picks an image or video file and publishes it as a Status update (modules 30 & 31).
     GbPickStatusMedia {
@@ -4196,6 +4294,10 @@ pub enum Action {
         segment_secs: u32,
         caption: String,
     },
+    /// Picks an image or video file and stages it inside the Status Creation Studio for editing.
+    GbPickStatusMediaDraft,
+    /// Publishes the currently staged Status photo or video draft (applying any inline edits first).
+    GbPublishStatusDraft,
     /// Cancels an in-flight Status publish operation.
     GbCancelStatusPublish,
     /// Toggles per-contact new-status notifications (module 32).

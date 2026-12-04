@@ -2226,6 +2226,8 @@ fn select_status_entry(app: &mut App, id: String) {
     app.gb.status_story_started = Some(std::time::Instant::now());
     app.gb.status_story_paused = false;
     app.gb.status_viewers_open = false;
+    app.gb.status_creator = crate::gb::StatusCreatorMode::Closed;
+    app.gb.status_privacy_open = false;
     app.actions.push(Action::GbMarkStatusViewed(id));
 }
 
@@ -2239,6 +2241,35 @@ pub fn statuses_sidebar(app: &mut App, ui: &mut egui::Ui) {
         || app.settings.gb.ghost_mode
         || app.settings.gb.hide_second_tick;
     let groups = collect_status_groups(app);
+    let our_ids: Vec<String> = app
+        .me
+        .iter()
+        .chain(app.me_lid.iter())
+        .cloned()
+        .collect();
+    let my_sender = groups
+        .sender_order
+        .iter()
+        .find(|sender| our_ids.iter().any(|me| me == *sender))
+        .cloned();
+    let my_entries = my_sender
+        .as_ref()
+        .and_then(|s| groups.by_sender.get(s));
+    let my_count = my_entries.map_or(0, Vec::len);
+    let my_latest_ts = my_entries.and_then(|l| l.last()).map(|s| s.timestamp);
+    let my_first_id = my_entries
+        .and_then(|l| l.iter().find(|s| !s.viewed).or_else(|| l.first()))
+        .map(|s| s.id.clone());
+    let active_sender = app.gb.status_selected.as_deref().and_then(|sel| {
+        groups
+            .flat
+            .iter()
+            .find(|(_, _, id)| id == sel)
+            .and_then(|(s_idx, _, _)| groups.sender_order.get(*s_idx))
+            .cloned()
+    });
+    let my_status_active = my_sender.is_some() && active_sender == my_sender;
+    let creator_active = !matches!(app.gb.status_creator, crate::gb::StatusCreatorMode::Closed);
 
     let panel = egui::Panel::left("status-sidebar")
         .resizable(true)
@@ -2261,6 +2292,7 @@ pub fn statuses_sidebar(app: &mut App, ui: &mut egui::Ui) {
                 bottom: 10,
             })
             .show(ui, |ui| {
+                let mut add_btn_resp: Option<egui::Response> = None;
                 ui.horizontal(|ui| {
                     theme::text(
                         ui,
@@ -2269,28 +2301,55 @@ pub fn statuses_sidebar(app: &mut App, ui: &mut egui::Ui) {
                         palette.text,
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if theme::icon_button(
+                        let btn = theme::icon_button(
                             ui,
-                            if app.gb.status_show_composer {
-                                Icon::X
-                            } else {
-                                Icon::Plus
-                            },
+                            Icon::Plus,
                             18.0,
-                            if app.gb.status_show_composer {
+                            if creator_active {
                                 palette.accent
                             } else {
                                 palette.secondary
                             },
                             palette.text,
                             gettext(locale, "Add status").as_ref(),
-                        )
-                        .clicked()
-                        {
-                            app.gb.status_show_composer = !app.gb.status_show_composer;
-                        }
+                        );
+                        add_btn_resp = Some(btn);
                     });
                 });
+
+                let add_menu_id = ui.make_persistent_id("status-add-menu");
+                if let Some(add_btn) = add_btn_resp {
+                    let busy = app.gb.status_publish_busy;
+                    egui::Popup::menu(&add_btn)
+                        .id(add_menu_id)
+                        .width(204.0)
+                        .frame(super::widgets::menu_frame(&palette))
+                        .show(|ui| {
+                            if super::widgets::menu_item_enabled(
+                                ui,
+                                &palette,
+                                Some(Icon::Image),
+                                &gettext(locale, "Photos & videos"),
+                                !busy,
+                            ) {
+                                app.actions.push(Action::GbPickStatusMediaDraft);
+                                ui.close();
+                            }
+                            if super::widgets::menu_item_enabled(
+                                ui,
+                                &palette,
+                                Some(Icon::Pencil),
+                                &gettext(locale, "Text"),
+                                !busy,
+                            ) {
+                                app.video.stop();
+                                app.gb.status_selected = None;
+                                app.gb.status_privacy_open = false;
+                                app.gb.status_creator = crate::gb::StatusCreatorMode::Text;
+                                ui.close();
+                            }
+                        });
+                }
 
                 if anonymous {
                     ui.add_space(6.0);
@@ -2324,7 +2383,7 @@ pub fn statuses_sidebar(app: &mut App, ui: &mut egui::Ui) {
                     app.avatar(&my_id)
                 };
                 let my_card = Frame::new()
-                    .fill(if app.gb.status_show_composer {
+                    .fill(if my_status_active || creator_active {
                         palette.surface_active
                     } else {
                         palette.surface
@@ -2332,25 +2391,42 @@ pub fn statuses_sidebar(app: &mut App, ui: &mut egui::Ui) {
                     .corner_radius(CornerRadius::same(10))
                     .inner_margin(Margin::symmetric(10, 9))
                     .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
                         ui.horizontal(|ui| {
                             let (av_rect, _) =
-                                ui.allocate_exact_size(Vec2::splat(42.0), Sense::hover());
-                            super::widgets::paint_avatar(
-                                ui,
-                                &palette,
-                                av_rect,
-                                &my_name,
-                                &my_id,
-                                my_pic.as_deref(),
-                            );
-                            // Green '+' badge on bottom-right of avatar
-                            let badge = Rect::from_center_size(
-                                pos2(av_rect.right() - 5.0, av_rect.bottom() - 5.0),
-                                Vec2::splat(16.0),
-                            );
-                            ui.painter().circle_filled(badge.center(), 9.0, palette.panel);
-                            ui.painter().circle_filled(badge.center(), 7.5, palette.accent);
-                            theme::paint_icon(ui, Icon::Plus, badge, 10.0, palette.on_accent);
+                                ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
+                            if my_count > 0 {
+                                ui.painter().circle_stroke(
+                                    av_rect.center(),
+                                    av_rect.width() * 0.5,
+                                    Stroke::new(2.0, palette.accent),
+                                );
+                                super::widgets::paint_avatar(
+                                    ui,
+                                    &palette,
+                                    av_rect.shrink(3.5),
+                                    &my_name,
+                                    &my_id,
+                                    my_pic.as_deref(),
+                                );
+                            } else {
+                                super::widgets::paint_avatar(
+                                    ui,
+                                    &palette,
+                                    av_rect.shrink(1.0),
+                                    &my_name,
+                                    &my_id,
+                                    my_pic.as_deref(),
+                                );
+                                // Green '+' badge on bottom-right of avatar
+                                let badge = Rect::from_center_size(
+                                    pos2(av_rect.right() - 5.0, av_rect.bottom() - 5.0),
+                                    Vec2::splat(16.0),
+                                );
+                                ui.painter().circle_filled(badge.center(), 9.0, palette.panel);
+                                ui.painter().circle_filled(badge.center(), 7.5, palette.accent);
+                                theme::paint_icon(ui, Icon::Plus, badge, 10.0, palette.on_accent);
+                            }
                             ui.add_space(6.0);
                             ui.vertical(|ui| {
                                 theme::text(
@@ -2359,9 +2435,19 @@ pub fn statuses_sidebar(app: &mut App, ui: &mut egui::Ui) {
                                     theme::semibold(14.0),
                                     palette.text,
                                 );
+                                let subtitle = if let Some(ts) = my_latest_ts {
+                                    let t = crate::gb::format_local_short(ts);
+                                    if my_count > 1 {
+                                        format!("{t} · {my_count}")
+                                    } else {
+                                        t
+                                    }
+                                } else {
+                                    gettext(locale, "Click to add status update").into_owned()
+                                };
                                 theme::text(
                                     ui,
-                                    gettext(locale, "Click to add status update"),
+                                    subtitle,
                                     theme::regular(12.0),
                                     palette.secondary,
                                 );
@@ -2372,132 +2458,39 @@ pub fn statuses_sidebar(app: &mut App, ui: &mut egui::Ui) {
                     .interact(Sense::click())
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
                 if my_card.clicked() {
-                    app.gb.status_show_composer = !app.gb.status_show_composer;
+                    if let Some(id) = my_first_id {
+                        select_status_entry(app, id);
+                    } else {
+                        egui::Popup::toggle_id(ui.ctx(), add_menu_id);
+                    }
                 }
 
-                // Collapsible Publish Status panel (text + photo/video)
-                if app.gb.status_show_composer {
+                // Slim non-intrusive upload progress strip while publishing
+                if app.gb.status_publish_busy || app.gb.status_publish_progress.is_some() {
                     ui.add_space(8.0);
                     Frame::new()
                         .fill(palette.surface)
                         .stroke(Stroke::new(1.0, palette.outline))
                         .corner_radius(CornerRadius::same(10))
-                        .inner_margin(Margin::same(10))
+                        .inner_margin(Margin::symmetric(10, 7))
                         .show(ui, |ui| {
-                            let busy = app.gb.status_publish_busy;
-                            ui.add_enabled(
-                                !busy,
-                                egui::TextEdit::singleline(&mut app.gb.status_publish_text)
-                                    .hint_text(theme::hint_text(
-                                        ui,
-                                        gettext(locale, "Write a text status…").as_ref(),
-                                        theme::regular(13.0),
-                                        palette.dim,
-                                    ))
-                                    .desired_width(f32::INFINITY)
-                                    .font(theme::regular(13.0))
-                                    .text_color(palette.text),
-                            );
-                            ui.add_space(6.0);
-                            let can_post_text =
-                                !busy && !app.gb.status_publish_text.trim().is_empty();
-                            ui.add_enabled_ui(can_post_text, |ui| {
-                                if theme::pill_button(
-                                    ui,
-                                    &palette,
-                                    &gettext(locale, "Post text status"),
-                                    true,
-                                )
-                                .clicked()
-                                {
-                                    let text = std::mem::take(&mut app.gb.status_publish_text);
-                                    app.actions.push(Action::GbPublishStatusText { text });
-                                }
-                            });
-                            ui.add_space(8.0);
-                            ui.add_enabled(
-                                !busy,
-                                egui::TextEdit::singleline(&mut app.gb.status_publish_caption)
-                                    .hint_text(theme::hint_text(
-                                        ui,
-                                        gettext(locale, "Optional caption for photo or video…")
-                                            .as_ref(),
-                                        theme::regular(12.0),
-                                        palette.dim,
-                                    ))
-                                    .desired_width(f32::INFINITY)
-                                    .font(theme::regular(12.0))
-                                    .text_color(palette.text),
-                            );
-                            ui.add_space(6.0);
-                            ui.horizontal_wrapped(|ui| {
-                                ui.add_enabled(
-                                    !busy,
-                                    egui::Checkbox::new(
-                                        &mut app.gb.status_publish_hd,
-                                        gettext(locale, "HD quality").as_ref(),
-                                    ),
-                                );
-                                for secs in [30u32, 60u32] {
-                                    let selected = if secs == 60 {
-                                        app.gb.status_publish_seg_secs >= 60
+                            ui.horizontal(|ui| {
+                                theme::spinner(ui, 13.0, palette.accent);
+                                let progress_text =
+                                    if let Some((part, total)) = app.gb.status_publish_progress {
+                                        gettext(locale, "Publishing part {part} of {total}…")
+                                            .replace("{part}", &part.to_string())
+                                            .replace("{total}", &total.to_string())
                                     } else {
-                                        app.gb.status_publish_seg_secs < 60
+                                        gettext(locale, "Publishing status…").into_owned()
                                     };
-                                    ui.add_enabled_ui(!busy, |ui| {
-                                        if theme::soft_button(
-                                            ui,
-                                            &palette,
-                                            None,
-                                            &format!("{secs}s"),
-                                            selected,
-                                        )
-                                        .clicked()
-                                        {
-                                            app.gb.status_publish_seg_secs = secs;
-                                        }
-                                    });
-                                }
-                            });
-                            ui.add_space(6.0);
-                            status_audience_controls(app, ui, locale, &palette, busy);
-                            ui.add_space(6.0);
-                            ui.add_enabled_ui(!busy, |ui| {
-                                if theme::soft_button(
+                                theme::text(
                                     ui,
-                                    &palette,
-                                    Some(Icon::Image),
-                                    &gettext(locale, "Post photo / long video…"),
-                                    false,
-                                )
-                                .clicked()
-                                {
-                                    app.actions.push(Action::GbPickStatusMedia {
-                                        hd: app.gb.status_publish_hd,
-                                        segment_secs: app.gb.status_publish_seg_secs,
-                                        caption: app.gb.status_publish_caption.clone(),
-                                    });
-                                }
-                            });
-                            if busy || app.gb.status_publish_progress.is_some() {
-                                ui.add_space(6.0);
-                                ui.horizontal(|ui| {
-                                    theme::spinner(ui, 13.0, palette.accent);
-                                    let progress_text =
-                                        if let Some((part, total)) = app.gb.status_publish_progress
-                                        {
-                                            gettext(locale, "Publishing part {part} of {total}…")
-                                                .replace("{part}", &part.to_string())
-                                                .replace("{total}", &total.to_string())
-                                        } else {
-                                            gettext(locale, "Publishing status…").into_owned()
-                                        };
-                                    theme::text(
-                                        ui,
-                                        progress_text,
-                                        theme::medium(11.5),
-                                        palette.accent,
-                                    );
+                                    progress_text,
+                                    theme::medium(11.5),
+                                    palette.accent,
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     if theme::soft_button(
                                         ui,
                                         &palette,
@@ -2510,29 +2503,18 @@ pub fn statuses_sidebar(app: &mut App, ui: &mut egui::Ui) {
                                         app.actions.push(Action::GbCancelStatusPublish);
                                     }
                                 });
-                            }
+                            });
                         });
                 }
             });
 
-        // Split contacts into Recent (unviewed) and Viewed sections like Official WhatsApp.
-        let our_ids: Vec<String> = app
-            .me
-            .iter()
-            .chain(app.me_lid.iter())
-            .cloned()
-            .collect();
-        let active_sender = app.gb.status_selected.as_deref().and_then(|sel| {
-            groups
-                .flat
-                .iter()
-                .find(|(_, _, id)| id == sel)
-                .and_then(|(s_idx, _, _)| groups.sender_order.get(*s_idx))
-                .cloned()
-        });
+        // Split other contacts into Recent (unviewed) and Viewed sections like Official WhatsApp.
         let mut recent: Vec<&String> = Vec::new();
         let mut viewed: Vec<&String> = Vec::new();
         for sender in &groups.sender_order {
+            if our_ids.iter().any(|me| me == sender) {
+                continue;
+            }
             if let Some(list) = groups.by_sender.get(sender) {
                 if list.iter().any(|s| !s.viewed) {
                     recent.push(sender);
@@ -2696,9 +2678,790 @@ pub fn statuses_sidebar(app: &mut App, ui: &mut egui::Ui) {
     super::widgets::paint_edge_beside(ui, &palette, response.response.rect);
 }
 
-/// Seamless right-hand Status viewer stage rendered inside `CentralPanel` when
-/// `app.page == Page::Status`.
+fn argb_to_color32(argb: u32) -> Color32 {
+    let r = ((argb >> 16) & 0xFF) as u8;
+    let g = ((argb >> 8) & 0xFF) as u8;
+    let b = (argb & 0xFF) as u8;
+    Color32::from_rgb(r, g, b)
+}
+
+fn status_font_id(font: crate::gb::StatusTextFont, size: f32) -> egui::FontId {
+    match font {
+        crate::gb::StatusTextFont::Sans => theme::regular(size),
+        crate::gb::StatusTextFont::Bold => theme::semibold(size),
+        crate::gb::StatusTextFont::Heavy => theme::bold(size + 2.0),
+        crate::gb::StatusTextFont::Mono => egui::FontId::new(size - 2.0, egui::FontFamily::Monospace),
+    }
+}
+
+fn status_audience_pill_label(app: &App) -> String {
+    let locale = app.locale;
+    match app.gb.status_audience_mode {
+        crate::gb::StatusAudienceMode::Default | crate::gb::StatusAudienceMode::Contacts => {
+            gettext(locale, "My contacts").into_owned()
+        }
+        crate::gb::StatusAudienceMode::Exclude => {
+            let n = app.gb.status_audience_selected.len();
+            gettext(locale, "Excluded contacts: {count}").replace("{count}", &n.to_string())
+        }
+        crate::gb::StatusAudienceMode::OnlyShareWith => {
+            let n = app.gb.status_audience_selected.len();
+            gettext(locale, "Selected contacts: {count}").replace("{count}", &n.to_string())
+        }
+    }
+}
+
+/// Floating Privacy Audience popover card rendered inside the Status Studio when open.
+fn status_privacy_popover(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    stage_rect: Rect,
+    locale: crate::i18n::Locale,
+    palette: &theme::Palette,
+    busy: bool,
+) {
+    if !app.gb.status_privacy_open {
+        return;
+    }
+    let pop_w = 340.0_f32.min((stage_rect.width() - 32.0).max(240.0));
+    let pop_h = 310.0_f32.min((stage_rect.height() - 140.0).max(200.0));
+    let pop_rect = Rect::from_min_size(
+        pos2(stage_rect.right() - pop_w - 18.0, stage_rect.top() + 62.0),
+        vec2(pop_w, pop_h),
+    );
+    let mut pop_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(pop_rect)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    Frame::new()
+        .fill(palette.surface)
+        .stroke(Stroke::new(1.0, palette.outline))
+        .corner_radius(CornerRadius::same(12))
+        .shadow(egui::Shadow {
+            offset: [0, 8],
+            blur: 24,
+            spread: 0,
+            color: Color32::from_black_alpha(120),
+        })
+        .inner_margin(Margin::same(12))
+        .show(&mut pop_ui, |ui| {
+            ui.set_min_size(vec2((pop_w - 24.0).max(160.0), (pop_h - 24.0).max(140.0)));
+            ui.horizontal(|ui| {
+                theme::text(
+                    ui,
+                    gettext(locale, "Status privacy"),
+                    theme::semibold(14.0),
+                    palette.text,
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if theme::icon_button(
+                        ui,
+                        Icon::X,
+                        15.0,
+                        palette.secondary,
+                        palette.text,
+                        &gettext(locale, "Close"),
+                    )
+                    .clicked()
+                    {
+                        app.gb.status_privacy_open = false;
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            status_audience_controls(app, ui, locale, palette, busy);
+            ui.add_space(6.0);
+            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                if theme::pill_button(ui, palette, &gettext(locale, "Done"), true).clicked() {
+                    app.gb.status_privacy_open = false;
+                }
+            });
+        });
+}
+
+/// Official-WhatsApp-style full-stage Text Status Creation Studio.
+fn status_text_studio(app: &mut App, ui: &mut egui::Ui) {
+    let locale = app.locale;
+    let palette = app.palette;
+    let busy = app.gb.status_publish_busy;
+    let stage_rect = ui.available_rect_before_wrap();
+    let backgrounds = crate::gb::STATUS_TEXT_BACKGROUNDS;
+    let bg_idx = app.gb.status_text_bg_idx % backgrounds.len();
+    let bg_argb = backgrounds[bg_idx].0;
+    let bg_color = argb_to_color32(bg_argb);
+
+    // Full-bleed vibrant WhatsApp Status canvas.
+    ui.painter().rect_filled(stage_rect, 0.0, bg_color);
+
+    let pad = 18.0;
+    let top_rect = Rect::from_min_size(
+        pos2(stage_rect.left() + pad, stage_rect.top() + 14.0),
+        vec2((stage_rect.width() - pad * 2.0).max(120.0), 42.0),
+    );
+    let bottom_rect = Rect::from_min_size(
+        pos2(stage_rect.left() + pad, stage_rect.bottom() - 68.0),
+        vec2((stage_rect.width() - pad * 2.0).max(120.0), 54.0),
+    );
+
+    // 1. Top floating bar: Close | Font + Color palette + Switch to Media | Privacy pill
+    let left_w = 48.0;
+    let right_w = 210.0_f32.min(top_rect.width() * 0.36);
+    let top_left = Rect::from_min_size(top_rect.min, vec2(left_w, 42.0));
+    let top_right = Rect::from_min_max(pos2(top_rect.right() - right_w, top_rect.top()), top_rect.max);
+    let top_center = Rect::from_min_max(
+        pos2(top_left.right() + 8.0, top_rect.top()),
+        pos2((top_right.left() - 8.0).max(top_left.right() + 8.0), top_rect.bottom()),
+    );
+
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(top_left)
+            .layout(Layout::left_to_right(Align::Center)),
+        |ui| {
+            let (rect, resp) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
+            let fill = if resp.hovered() {
+                Color32::from_black_alpha(120)
+            } else {
+                Color32::from_black_alpha(75)
+            };
+            ui.painter().circle_filled(rect.center(), 17.0, fill);
+            theme::paint_icon(ui, Icon::X, rect, 17.0, Color32::WHITE);
+            if resp
+                .on_hover_text(gettext(locale, "Close").as_ref())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                app.gb.status_creator = crate::gb::StatusCreatorMode::Closed;
+                app.gb.status_privacy_open = false;
+            }
+        },
+    );
+
+    super::image_editor::paint_centered_bar(ui, top_center, "status-text-top-pill", |ui| {
+        Frame::new()
+            .fill(Color32::from_black_alpha(85))
+            .stroke(Stroke::new(1.0, Color32::from_white_alpha(38)))
+            .corner_radius(CornerRadius::same(99))
+            .inner_margin(Margin::symmetric(10, 4))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    // Universal font cycler pill (`Aa` rendered in the active font style)
+                    let (frect, fresp) = ui.allocate_exact_size(vec2(34.0, 26.0), Sense::click());
+                    if fresp.hovered() {
+                        ui.painter().rect_filled(
+                            frect,
+                            CornerRadius::same(13),
+                            Color32::from_white_alpha(32),
+                        );
+                    }
+                    theme::paint_text(
+                        ui,
+                        frect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "Aa",
+                        status_font_id(app.gb.status_text_font, 14.0),
+                        Color32::WHITE,
+                    );
+                    if fresp
+                        .on_hover_text(gettext(locale, "Change font style").as_ref())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                        && !busy
+                    {
+                        app.gb.status_text_font = app.gb.status_text_font.next();
+                    }
+
+                    // Divider
+                    let (div, _) = ui.allocate_exact_size(vec2(4.0, 18.0), Sense::hover());
+                    ui.painter().line_segment(
+                        [pos2(div.center().x, div.top()), pos2(div.center().x, div.bottom())],
+                        Stroke::new(1.0, Color32::from_white_alpha(55)),
+                    );
+
+                    // 8 vibrant WhatsApp Status background circles
+                    for (i, &(argb, name)) in backgrounds.iter().enumerate() {
+                        let selected = i == bg_idx;
+                        let (srect, sresp) =
+                            ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                        let r = if selected { 8.5 } else { 7.0 };
+                        ui.painter()
+                            .circle_filled(srect.center(), r, argb_to_color32(argb));
+                        ui.painter().circle_stroke(
+                            srect.center(),
+                            r + 1.8,
+                            Stroke::new(
+                                if selected { 2.0 } else { 1.0 },
+                                if selected {
+                                    Color32::WHITE
+                                } else {
+                                    Color32::from_white_alpha(110)
+                                },
+                            ),
+                        );
+                        if sresp
+                            .on_hover_text(gettext(locale, name).as_ref())
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                            && !busy
+                        {
+                            app.gb.status_text_bg_idx = i;
+                        }
+                    }
+
+                    // Divider + quick switch to Photos & videos
+                    let (div2, _) = ui.allocate_exact_size(vec2(4.0, 18.0), Sense::hover());
+                    ui.painter().line_segment(
+                        [
+                            pos2(div2.center().x, div2.top()),
+                            pos2(div2.center().x, div2.bottom()),
+                        ],
+                        Stroke::new(1.0, Color32::from_white_alpha(55)),
+                    );
+                    let (mrect, mresp) =
+                        ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
+                    if mresp.hovered() {
+                        ui.painter().circle_filled(
+                            mrect.center(),
+                            13.0,
+                            Color32::from_white_alpha(32),
+                        );
+                    }
+                    theme::paint_icon(ui, Icon::Image, mrect, 15.0, Color32::WHITE);
+                    if mresp
+                        .on_hover_text(gettext(locale, "Photos & videos").as_ref())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                        && !busy
+                    {
+                        app.actions.push(Action::GbPickStatusMediaDraft);
+                    }
+                });
+            });
+    });
+
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(top_right)
+            .layout(Layout::right_to_left(Align::Center)),
+        |ui| {
+            let privacy_label = status_audience_pill_label(app);
+            let priv_resp = Frame::new()
+                .fill(if app.gb.status_privacy_open {
+                    Color32::from_black_alpha(145)
+                } else {
+                    Color32::from_black_alpha(85)
+                })
+                .stroke(Stroke::new(1.0, Color32::from_white_alpha(48)))
+                .corner_radius(CornerRadius::same(99))
+                .inner_margin(Margin::symmetric(11, 5))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        theme::icon(ui, Icon::Users, 14.0, Color32::WHITE);
+                        theme::text(ui, &privacy_label, theme::medium(12.0), Color32::WHITE);
+                    });
+                })
+                .response
+                .interact(Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if priv_resp.clicked() && !busy {
+                app.gb.status_privacy_open = !app.gb.status_privacy_open;
+            }
+        },
+    );
+
+    // 2. Center live editable canvas
+    let text_w = (stage_rect.width() - 96.0).clamp(260.0, 560.0);
+    let text_h = (stage_rect.height() - 180.0).clamp(140.0, 320.0);
+    let text_box = Rect::from_center_size(stage_rect.center(), vec2(text_w, text_h));
+    let mut center_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(text_box)
+            .layout(Layout::centered_and_justified(egui::Direction::TopDown)),
+    );
+    let font_id = status_font_id(app.gb.status_text_font, 28.0);
+    center_ui.add_enabled(
+        !busy,
+        egui::TextEdit::multiline(&mut app.gb.status_publish_text)
+            .frame(Frame::NONE)
+            .hint_text(theme::hint_text(
+                &center_ui,
+                gettext(locale, "Type a status").as_ref(),
+                font_id.clone(),
+                Color32::from_white_alpha(150),
+            ))
+            .font(font_id)
+            .text_color(Color32::WHITE)
+            .desired_width(text_w)
+            .desired_rows(4)
+            .align(egui::Align2::CENTER_CENTER),
+    );
+
+    // 3. Bottom action bar: privacy hint on left, big Send circle (or spinner + Cancel) on right
+    let mut bot_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(bottom_rect)
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    Frame::new()
+        .fill(Color32::from_black_alpha(75))
+        .corner_radius(CornerRadius::same(99))
+        .inner_margin(Margin::symmetric(12, 6))
+        .show(&mut bot_ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                theme::icon(ui, Icon::Lock, 12.5, Color32::from_white_alpha(200));
+                theme::text(
+                    ui,
+                    format!(
+                        "{} ({})",
+                        gettext(locale, "Status"),
+                        status_audience_pill_label(app)
+                    ),
+                    theme::medium(12.0),
+                    Color32::from_white_alpha(225),
+                );
+            });
+        });
+
+    bot_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        if busy || app.gb.status_publish_progress.is_some() {
+            if theme::soft_button(ui, &palette, None, &gettext(locale, "Cancel"), false).clicked() {
+                app.actions.push(Action::GbCancelStatusPublish);
+            }
+            theme::text(
+                ui,
+                gettext(locale, "Publishing status…"),
+                theme::medium(12.5),
+                Color32::WHITE,
+            );
+            theme::spinner(ui, 16.0, Color32::WHITE);
+        } else {
+            let can_send = !app.gb.status_publish_text.trim().is_empty();
+            ui.add_enabled_ui(can_send, |ui| {
+                if theme::circle_button(
+                    ui,
+                    Icon::Send,
+                    46.0,
+                    palette.accent,
+                    palette.accent_hover,
+                    palette.on_accent,
+                    &gettext(locale, "Post text status"),
+                )
+                .clicked()
+                {
+                    let text = std::mem::take(&mut app.gb.status_publish_text);
+                    app.actions.push(Action::GbPublishStatusText {
+                        text,
+                        background_argb: Some(bg_argb),
+                        font: app.gb.status_text_font,
+                    });
+                }
+            });
+        }
+    });
+
+    // Floating Privacy Popover (on top of stage when toggled)
+    status_privacy_popover(app, ui, stage_rect, locale, &palette, busy);
+}
+
+/// Official-WhatsApp-style full-stage Photo & Video Status Studio with inline
+/// Image Editor (Crop / Paint / Blur / Rotate) and Video Editor (Trim / Mute / Rotate).
+fn status_media_studio(app: &mut App, ui: &mut egui::Ui) {
+    let locale = app.locale;
+    let palette = app.palette;
+    let busy = app.gb.status_publish_busy;
+    let stage_rect = ui.available_rect_before_wrap();
+    ui.painter().rect_filled(stage_rect, 0.0, palette.window);
+
+    let crate::gb::StatusCreatorMode::Media(mut draft) = std::mem::take(&mut app.gb.status_creator)
+    else {
+        return;
+    };
+
+    let mut close_studio = false;
+    let mut publish_now = false;
+    let mut video_actions: Vec<Action> = Vec::new();
+
+    let pad = 16.0;
+    let top_rect = Rect::from_min_size(
+        pos2(stage_rect.left() + pad, stage_rect.top() + 12.0),
+        vec2((stage_rect.width() - pad * 2.0).max(120.0), 42.0),
+    );
+    let bottom_h = 58.0;
+    let bottom_rect = Rect::from_min_size(
+        pos2(stage_rect.left() + pad, stage_rect.bottom() - bottom_h - 10.0),
+        vec2((stage_rect.width() - pad * 2.0).max(120.0), bottom_h),
+    );
+
+    let left_w = 48.0;
+    let right_w = 270.0_f32.min(top_rect.width() * 0.42);
+    let top_left = Rect::from_min_size(top_rect.min, vec2(left_w, 42.0));
+    let top_right = Rect::from_min_max(pos2(top_rect.right() - right_w, top_rect.top()), top_rect.max);
+    let top_center = Rect::from_min_max(
+        pos2(top_left.right() + 6.0, top_rect.top()),
+        pos2((top_right.left() - 6.0).max(top_left.right() + 6.0), top_rect.bottom()),
+    );
+
+    // Top-left Close button
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(top_left)
+            .layout(Layout::left_to_right(Align::Center)),
+        |ui| {
+            if theme::icon_button(
+                ui,
+                Icon::X,
+                19.0,
+                palette.secondary,
+                palette.text,
+                &gettext(locale, "Close"),
+            )
+            .clicked()
+            {
+                close_studio = true;
+            }
+        },
+    );
+
+    // Top-right: Privacy pill + HD pill (+ 30s/60s for long videos)
+    let is_long_video = matches!(
+        draft.as_ref(),
+        crate::gb::StatusMediaDraft::Video { spec, .. } if spec.trimmed_duration() > 30.5
+    );
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(top_right)
+            .layout(Layout::right_to_left(Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let privacy_label = status_audience_pill_label(app);
+            if theme::soft_button(
+                ui,
+                &palette,
+                Some(Icon::Users),
+                &privacy_label,
+                app.gb.status_privacy_open,
+            )
+            .clicked()
+                && !busy
+            {
+                app.gb.status_privacy_open = !app.gb.status_privacy_open;
+            }
+            if theme::soft_button(ui, &palette, None, "HD", app.gb.status_publish_hd)
+                .on_hover_text(gettext(locale, "HD quality").as_ref())
+                .clicked()
+                && !busy
+            {
+                app.gb.status_publish_hd = !app.gb.status_publish_hd;
+            }
+            if is_long_video {
+                let seg_label = format!("{}s", app.gb.status_publish_seg_secs);
+                if theme::soft_button(
+                    ui,
+                    &palette,
+                    Some(Icon::Clock),
+                    &seg_label,
+                    app.gb.status_publish_seg_secs >= 60,
+                )
+                .on_hover_text(gettext(locale, "Toggle 30s / 60s status video split").as_ref())
+                .clicked()
+                    && !busy
+                {
+                    app.gb.status_publish_seg_secs = if app.gb.status_publish_seg_secs >= 60 {
+                        30
+                    } else {
+                        60
+                    };
+                }
+            }
+        },
+    );
+
+    // Main editor body: Photo Studio OR Video Studio
+    match draft.as_mut() {
+        crate::gb::StatusMediaDraft::Photo { edit, .. } => {
+            let change = super::image_editor::paint_centered_bar(
+                ui,
+                top_center,
+                "status-photo-top-pill",
+                |ui| super::image_editor::paint_toolbar_pill(ui, &palette, locale, edit),
+            );
+            super::image_editor::apply_change(edit, change);
+
+            let sub_rect = Rect::from_min_size(
+                pos2(stage_rect.left() + pad, top_rect.bottom() + 6.0),
+                vec2((stage_rect.width() - pad * 2.0).max(120.0), 38.0),
+            );
+            super::image_editor::paint_centered_bar(
+                ui,
+                sub_rect,
+                ("status-photo-sub-pill", edit.tool),
+                |ui| {
+                    super::image_editor::paint_tool_subbar(ui, &palette, locale, edit);
+                },
+            );
+
+            let canvas_rect = Rect::from_min_max(
+                pos2(stage_rect.left() + pad, sub_rect.bottom() + 8.0),
+                pos2(stage_rect.right() - pad, bottom_rect.top() - 10.0),
+            );
+            let tex_id =
+                super::image_editor::texture(ui, &edit.source, None, canvas_rect.size());
+            super::image_editor::paint_interactive_canvas(ui, &palette, canvas_rect, tex_id, edit);
+        }
+        crate::gb::StatusMediaDraft::Video { path, spec } => {
+            if spec.total_secs <= 0.1
+                && let Some(dur) = super::video_editor::probe_video_duration(ui.ctx(), path)
+            {
+                *spec = crate::backend::video_edit::VideoEditSpec::full(dur);
+            }
+            super::image_editor::paint_centered_bar(
+                ui,
+                top_center,
+                "status-video-top-pill",
+                |ui| {
+                    super::video_editor::video_toolbar(
+                        ui, &palette, locale, spec, busy, false, false,
+                    );
+                },
+            );
+
+            let trim_h = if spec.total_secs > 0.5 { 68.0 } else { 0.0 };
+            let media_rect = Rect::from_min_max(
+                pos2(stage_rect.left() + pad, top_rect.bottom() + 12.0),
+                pos2(
+                    stage_rect.right() - pad,
+                    (bottom_rect.top() - trim_h - 14.0).max(top_rect.bottom() + 80.0),
+                ),
+            );
+            let video_key = "status-draft-video".to_owned();
+            let vstatus = app.video.status(&video_key);
+            if vstatus.is_some() {
+                app.video.saw(&video_key);
+            }
+            let poster = super::attachment_preview::video_poster(ui.ctx(), path);
+            let active_frame = vstatus.as_ref().and_then(|s| s.frame.clone());
+            let is_playing = vstatus
+                .as_ref()
+                .is_some_and(|s| matches!(s.state, crate::video::State::Playing));
+            let turns = spec.turns % 4;
+            let fit = if let Some(ref frame) = active_frame {
+                let raw = frame.size_vec2();
+                let fsize = if turns % 2 == 1 {
+                    vec2(raw.y, raw.x)
+                } else {
+                    raw
+                };
+                let scale = (media_rect.width() / fsize.x.max(1.0))
+                    .min(media_rect.height() / fsize.y.max(1.0));
+                let fit = Rect::from_center_size(media_rect.center(), fsize * scale);
+                super::image_editor::paint_turned(ui, frame.id(), fit, turns);
+                fit
+            } else if let Some(ref tex) = poster {
+                let raw = tex.size_vec2();
+                let fsize = if turns % 2 == 1 {
+                    vec2(raw.y, raw.x)
+                } else {
+                    raw
+                };
+                let scale = (media_rect.width() / fsize.x.max(1.0))
+                    .min(media_rect.height() / fsize.y.max(1.0));
+                let fit = Rect::from_center_size(media_rect.center(), fsize * scale);
+                super::image_editor::paint_turned(ui, tex.id(), fit, turns);
+                fit
+            } else {
+                let fit = Rect::from_center_size(
+                    media_rect.center(),
+                    vec2(media_rect.width().min(400.0), media_rect.height().min(240.0)),
+                );
+                ui.painter().rect_filled(fit, 10.0, palette.surface);
+                fit
+            };
+
+            let bar_h = if vstatus.is_some() { 32.0 } else { 0.0 };
+            let click_rect =
+                Rect::from_min_max(fit.min, pos2(fit.right(), (fit.bottom() - bar_h).max(fit.top())));
+            if ui
+                .interact(
+                    click_rect,
+                    ui.scope_id().with("status-draft-video-hit"),
+                    Sense::click(),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                app.video.toggle(&video_key, path);
+            }
+            if !is_playing {
+                ui.painter()
+                    .circle_filled(fit.center(), 28.0, Color32::from_black_alpha(165));
+                theme::paint_icon(
+                    ui,
+                    Icon::Play,
+                    Rect::from_center_size(fit.center() + vec2(2.0, 0.0), Vec2::splat(26.0)),
+                    26.0,
+                    Color32::WHITE,
+                );
+            }
+            if let Some(ref st) = vstatus {
+                if is_playing
+                    && !spec.is_identity()
+                    && spec.total_secs > 0.0
+                    && st.position.as_secs_f32() > spec.end_secs + 0.15
+                {
+                    video_actions.push(Action::SeekVideo {
+                        message: video_key.clone(),
+                        fraction: (spec.start_secs / spec.total_secs).clamp(0.0, 1.0),
+                    });
+                }
+                let bar_w = fit.width().max(340.0_f32.min(media_rect.width()));
+                let controls_rect = Rect::from_min_max(
+                    pos2(fit.center().x - bar_w / 2.0, fit.top()),
+                    pos2(fit.center().x + bar_w / 2.0, fit.bottom()),
+                );
+                super::conversation::video_controls(
+                    ui,
+                    &super::conversation::VideoControls {
+                        player: &app.video,
+                        locale,
+                        accent: palette.accent,
+                        expanded: true,
+                        show_window_button: false,
+                    },
+                    &video_key,
+                    path,
+                    controls_rect,
+                    st,
+                    &mut video_actions,
+                );
+            }
+
+            if spec.total_secs > 0.5 {
+                let trim_w = (stage_rect.width() - pad * 2.0).min(580.0);
+                let trim_rect = Rect::from_min_size(
+                    pos2(stage_rect.center().x - trim_w * 0.5, media_rect.bottom() + 8.0),
+                    vec2(trim_w, trim_h),
+                );
+                let playhead = vstatus.as_ref().map(|s| s.position.as_secs_f32());
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(trim_rect)
+                        .layout(Layout::top_down(Align::Min)),
+                    |ui| {
+                        if let Some(seek_secs) = super::video_editor::video_trim_timeline(
+                            ui,
+                            &palette,
+                            locale,
+                            "status-draft-trim",
+                            spec,
+                            playhead,
+                            Some(app.gb.status_publish_seg_secs),
+                        ) && vstatus.is_some()
+                            && spec.total_secs > 0.0
+                        {
+                            video_actions.push(Action::SeekVideo {
+                                message: video_key.clone(),
+                                fraction: (seek_secs / spec.total_secs).clamp(0.0, 1.0),
+                            });
+                        }
+                    },
+                );
+            }
+        }
+    }
+
+    // Bottom WhatsApp-style caption pill + big green Send button (or uploading progress + Cancel)
+    let cap_w = (bottom_rect.width() - 62.0).clamp(200.0, 580.0);
+    let total_row_w = cap_w + 56.0;
+    let row_x = bottom_rect.center().x - total_row_w * 0.5;
+    let row_rect = Rect::from_min_size(pos2(row_x, bottom_rect.top() + 6.0), vec2(total_row_w, 46.0));
+    let mut row_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(row_rect)
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    row_ui.spacing_mut().item_spacing.x = 10.0;
+    Frame::new()
+        .fill(palette.surface)
+        .stroke(Stroke::new(1.0, palette.outline))
+        .corner_radius(CornerRadius::same(22))
+        .inner_margin(Margin::symmetric(16, 10))
+        .show(&mut row_ui, |ui| {
+            ui.set_min_size(vec2((cap_w - 32.0).max(120.0), 22.0));
+            let resp = ui.add_enabled(
+                !busy,
+                egui::TextEdit::singleline(&mut app.gb.status_publish_caption)
+                    .frame(Frame::NONE)
+                    .hint_text(theme::hint_text(
+                        ui,
+                        gettext(locale, "Add a caption…").as_ref(),
+                        theme::regular(14.0),
+                        palette.dim,
+                    ))
+                    .desired_width((cap_w - 32.0).max(120.0))
+                    .font(theme::regular(14.0))
+                    .text_color(palette.text),
+            );
+            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !busy {
+                publish_now = true;
+            }
+        });
+    if busy || app.gb.status_publish_progress.is_some() {
+        theme::spinner(&mut row_ui, 20.0, palette.accent);
+        if theme::soft_button(&mut row_ui, &palette, None, &gettext(locale, "Cancel"), false)
+            .clicked()
+        {
+            app.actions.push(Action::GbCancelStatusPublish);
+        }
+    } else if theme::circle_button(
+        &mut row_ui,
+        Icon::Send,
+        44.0,
+        palette.accent,
+        palette.accent_hover,
+        palette.on_accent,
+        &gettext(locale, "Post a status"),
+    )
+    .clicked()
+    {
+        publish_now = true;
+    }
+
+    if close_studio {
+        app.video.stop();
+        app.gb.status_creator = crate::gb::StatusCreatorMode::Closed;
+        app.gb.status_privacy_open = false;
+    } else {
+        app.gb.status_creator = crate::gb::StatusCreatorMode::Media(draft);
+    }
+    app.actions.extend(video_actions);
+    if publish_now {
+        app.actions.push(Action::GbPublishStatusDraft);
+    }
+
+    // Floating Privacy Popover (on top when open)
+    status_privacy_popover(app, ui, stage_rect, locale, &palette, busy);
+}
+
+/// Seamless right-hand Status viewer & creation stage rendered inside `CentralPanel`
+/// when `app.page == Page::Status`.
 pub fn statuses_stage(app: &mut App, ui: &mut egui::Ui) {
+    // 1. If the user is actively creating a Text or Photo/Video status, show the Studio!
+    match &app.gb.status_creator {
+        crate::gb::StatusCreatorMode::Text => {
+            status_text_studio(app, ui);
+            return;
+        }
+        crate::gb::StatusCreatorMode::Media(_) => {
+            status_media_studio(app, ui);
+            return;
+        }
+        crate::gb::StatusCreatorMode::Closed => {}
+    }
+
     let locale = app.locale;
     let palette = app.palette;
     let ctx = ui.ctx().clone();
@@ -2720,10 +3483,10 @@ pub fn statuses_stage(app: &mut App, ui: &mut egui::Ui) {
         .and_then(|sel| groups.flat.iter().position(|(_, _, id)| id == sel));
 
     let Some(f_idx) = current_flat_idx else {
-        // Official WhatsApp Desktop Status empty state
+        // Official WhatsApp Desktop Status idle stage with 2 clean creation entry points
         ui.vertical_centered(|ui| {
             let h = ui.available_height();
-            ui.add_space((h * 0.30).max(40.0));
+            ui.add_space((h * 0.28).max(40.0));
             let circle = ui.allocate_exact_size(Vec2::splat(64.0), Sense::hover()).0;
             ui.painter()
                 .circle_filled(circle.center(), 32.0, palette.surface);
@@ -2742,17 +3505,41 @@ pub fn statuses_stage(app: &mut App, ui: &mut egui::Ui) {
                 theme::regular(14.0),
                 palette.secondary,
             );
-            ui.add_space(18.0);
-            if theme::pill_button(
+            ui.add_space(22.0);
+            let (btn_row_rect, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+            super::image_editor::paint_centered_bar(
                 ui,
-                &palette,
-                &gettext(locale, "Post a status"),
-                true,
-            )
-            .clicked()
-            {
-                app.gb.status_show_composer = true;
-            }
+                btn_row_rect,
+                "status-idle-buttons",
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    if theme::soft_button(
+                        ui,
+                        &palette,
+                        Some(Icon::Image),
+                        &gettext(locale, "Photos & videos"),
+                        true,
+                    )
+                    .clicked()
+                    {
+                        app.actions.push(Action::GbPickStatusMediaDraft);
+                    }
+                    if theme::soft_button(
+                        ui,
+                        &palette,
+                        Some(Icon::Pencil),
+                        &gettext(locale, "Text"),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        app.gb.status_selected = None;
+                        app.gb.status_privacy_open = false;
+                        app.gb.status_creator = crate::gb::StatusCreatorMode::Text;
+                    }
+                },
+            );
             ui.add_space(28.0);
             ui.horizontal(|ui| {
                 let note = gettext(locale, "Status updates are end-to-end encrypted");
@@ -3201,19 +3988,19 @@ pub fn statuses_stage(app: &mut App, ui: &mut egui::Ui) {
             _ => draw_unavailable(ui, media_rect, &gettext(locale, "Media unavailable")),
         },
         StatusKind::Text => {
-            let bg_palette = [
-                Color32::from_rgb(24, 92, 74),
-                Color32::from_rgb(38, 70, 118),
-                Color32::from_rgb(98, 46, 98),
-                Color32::from_rgb(122, 62, 42),
-                Color32::from_rgb(46, 86, 96),
-            ];
-            let hash = entry
-                .id
-                .bytes()
-                .fold(0usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
+            let bg_color = entry
+                .background_argb
+                .map(argb_to_color32)
+                .unwrap_or_else(|| {
+                    let hash = entry
+                        .id
+                        .bytes()
+                        .fold(0usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
+                    let palette = crate::gb::STATUS_TEXT_BACKGROUNDS;
+                    argb_to_color32(palette[hash % palette.len()].0)
+                });
             ui.painter()
-                .rect_filled(media_rect, CornerRadius::same(14), bg_palette[hash % bg_palette.len()]);
+                .rect_filled(media_rect, CornerRadius::same(14), bg_color);
             let txt = entry.text.as_deref().unwrap_or("");
             let mut text_ui = ui.new_child(
                 egui::UiBuilder::new()
@@ -3223,7 +4010,7 @@ pub fn statuses_stage(app: &mut App, ui: &mut egui::Ui) {
             text_ui.add(
                 egui::Label::new(
                     egui::RichText::new(txt)
-                        .font(theme::semibold(22.0))
+                        .font(status_font_id(entry.font, 24.0))
                         .color(Color32::WHITE),
                 )
                 .wrap(),
@@ -3927,7 +4714,11 @@ pub fn show_statuses_fullscreen(app: &mut App, ctx: &egui::Context) {
                                 .clicked()
                                 {
                                     let text = std::mem::take(&mut app.gb.status_publish_text);
-                                    app.actions.push(Action::GbPublishStatusText { text });
+                                    app.actions.push(Action::GbPublishStatusText {
+                                        text,
+                                        background_argb: None,
+                                        font: crate::gb::StatusTextFont::Sans,
+                                    });
                                 }
                             });
                             ui.add_space(6.0);
@@ -5117,7 +5908,11 @@ fn show_statuses_dialog(app: &mut App, ui: &mut egui::Ui) {
                         .clicked()
                     {
                         let text = std::mem::take(&mut app.gb.status_publish_text);
-                        app.actions.push(Action::GbPublishStatusText { text });
+                        app.actions.push(Action::GbPublishStatusText {
+                            text,
+                            background_argb: None,
+                            font: crate::gb::StatusTextFont::Sans,
+                        });
                     }
                 });
             });

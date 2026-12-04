@@ -112,6 +112,48 @@ pub enum StatusKind {
     Video,
 }
 
+/// Curated WhatsApp-style background colors for Text Status creation (ARGB).
+pub const STATUS_TEXT_BACKGROUNDS: [(u32, &str); 8] = [
+    (0xFF1B8755, "Emerald"),
+    (0xFF26547C, "Ocean"),
+    (0xFF6C3483, "Purple"),
+    (0xFFD64550, "Coral"),
+    (0xFFC96A1B, "Amber"),
+    (0xFF1F6F78, "Teal"),
+    (0xFF3B429F, "Indigo"),
+    (0xFF2C3E50, "Slate"),
+];
+
+/// Font style choices for Text Status updates, mapped to WhatsApp's `FontType`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StatusTextFont {
+    #[default]
+    Sans,
+    Bold,
+    Heavy,
+    Mono,
+}
+
+impl StatusTextFont {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Sans => Self::Bold,
+            Self::Bold => Self::Heavy,
+            Self::Heavy => Self::Mono,
+            Self::Mono => Self::Sans,
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Sans => "Sans",
+            Self::Bold => "Bold",
+            Self::Heavy => "Heavy",
+            Self::Mono => "Mono",
+        }
+    }
+}
+
 /// One contact who viewed an outgoing WhatsApp Status update (`status@broadcast`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StatusViewer {
@@ -138,6 +180,10 @@ pub struct StatusEntry {
     pub viewed: bool,
     #[serde(default)]
     pub viewers: Vec<StatusViewer>,
+    #[serde(default)]
+    pub background_argb: Option<u32>,
+    #[serde(default)]
+    pub font: StatusTextFont,
 }
 
 /// Companion pairing identity used when View-Once compatibility mode is enabled.
@@ -1535,10 +1581,46 @@ pub struct GbRuntimeState {
     pub status_video_failed: Option<String>,
     /// Whether the "Viewed by" viewer-list drawer is open on the Story Stage for an own status.
     pub status_viewers_open: bool,
+    /// Active Official-WhatsApp-style Status Creation Studio mode on the right stage.
+    pub status_creator: StatusCreatorMode,
+    /// Selected background color index in [`STATUS_TEXT_BACKGROUNDS`] for Text Status.
+    pub status_text_bg_idx: usize,
+    /// Selected font style for Text Status creation.
+    pub status_text_font: StatusTextFont,
+    /// Whether the floating Status Privacy audience picker is open inside the Status Studio.
+    pub status_privacy_open: bool,
+    /// Active non-destructive video edits per staged chat attachment id.
+    pub video_edits: HashMap<u64, crate::backend::video_edit::VideoEditSpec>,
+    /// Original video path and applied spec for re-editing a staged video attachment.
+    pub video_origins: HashMap<u64, (PathBuf, crate::backend::video_edit::VideoEditSpec)>,
+    /// Staged video attachment ids currently being rendered by FFmpeg in the background.
+    pub video_edit_busy: HashSet<u64>,
     /// Last tick second for scheduled messages / reminders.
     pub last_tick_sec: i64,
     /// Last Unix second when expired (>24h) statuses were pruned.
     pub last_status_prune_sec: i64,
+}
+
+/// Active mode of the right-hand Status Creation Studio.
+#[derive(Clone, Debug, Default)]
+pub enum StatusCreatorMode {
+    #[default]
+    Closed,
+    Text,
+    Media(Box<StatusMediaDraft>),
+}
+
+/// A staged photo or video being edited inside the Status Creation Studio before publishing.
+#[derive(Clone, Debug)]
+pub enum StatusMediaDraft {
+    Photo {
+        path: PathBuf,
+        edit: crate::model::PictureEdit,
+    },
+    Video {
+        path: PathBuf,
+        spec: crate::backend::video_edit::VideoEditSpec,
+    },
 }
 
 impl Default for GbRuntimeState {
@@ -1626,6 +1708,13 @@ impl Default for GbRuntimeState {
             status_video_started: None,
             status_video_failed: None,
             status_viewers_open: false,
+            status_creator: StatusCreatorMode::Closed,
+            status_text_bg_idx: 0,
+            status_text_font: StatusTextFont::Sans,
+            status_privacy_open: false,
+            video_edits: HashMap::new(),
+            video_origins: HashMap::new(),
+            video_edit_busy: HashSet::new(),
             last_tick_sec: 0,
             last_status_prune_sec: 0,
         }
@@ -1667,6 +1756,23 @@ pub enum GbBgEvent {
         hd: bool,
         segment_secs: u32,
         caption: String,
+    },
+    /// User picked an image or video file to stage inside the Status Creation Studio.
+    StatusMediaDraftLoaded(StatusMediaDraft),
+    /// Background photo/video render completed for a Status Studio draft; ready to publish.
+    StatusDraftReady {
+        result: Result<PathBuf, String>,
+        hd: bool,
+        segment_secs: u32,
+        caption: String,
+        audience: StatusAudienceSpec,
+    },
+    /// Background video trim/mute/rotate render completed for a staged chat attachment.
+    VideoEditReady {
+        target: u64,
+        original: PathBuf,
+        spec: crate::backend::video_edit::VideoEditSpec,
+        result: Result<PathBuf, String>,
     },
     /// User picked a destination `.zfbackup` file for local backup export (module 75).
     BackupExportTarget(PathBuf),
@@ -2230,6 +2336,8 @@ mod tests {
             deleted_by_sender: false,
             viewed: false,
             viewers: Vec::new(),
+            background_argb: None,
+            font: StatusTextFont::Sans,
         });
         assert!(rt.handle_status_revoke("st1", true));
         assert_eq!(rt.statuses.len(), 1);
@@ -2600,6 +2708,8 @@ mod tests {
             deleted_by_sender: false,
             viewed: false,
             viewers: Vec::new(),
+            background_argb: None,
+            font: StatusTextFont::Sans,
         };
         assert!(rt.upsert_status(entry.clone()));
         let mut updated = entry;
@@ -2787,6 +2897,8 @@ mod tests {
             deleted_by_sender: false,
             viewed: false,
             viewers: Vec::new(),
+            background_argb: None,
+            font: StatusTextFont::Sans,
         };
         let expired = StatusEntry {
             id: "s-old".into(),
@@ -2800,6 +2912,8 @@ mod tests {
             deleted_by_sender: false,
             viewed: false,
             viewers: Vec::new(),
+            background_argb: None,
+            font: StatusTextFont::Sans,
         };
         runtime.statuses.push(fresh);
         runtime.statuses.push(expired);

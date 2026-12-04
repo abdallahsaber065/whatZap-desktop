@@ -1059,7 +1059,7 @@ fn the_cropper_takes_focus_and_enter_presses_the_focused_button() {
     }
     // Enter on Cancel cancels: nothing is kept, and the reader is back on
     // the attachment review.
-    for _ in 0..8 {
+    for _ in 0..16 {
         if trace.last().name.contains("Cancel") {
             break;
         }
@@ -1082,7 +1082,7 @@ fn the_cropper_takes_focus_and_enter_presses_the_focused_button() {
     );
     // Enter on Turn left turns the picture and stays.
     open_cropper(&mut trace, target, &photo);
-    for _ in 0..8 {
+    for _ in 0..16 {
         if trace.last().name.contains("Turn left") {
             break;
         }

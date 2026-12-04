@@ -741,6 +741,8 @@ pub struct App {
     /// overtaken by a cancellation or by another picture, and opening the
     /// cropper on it would take the window off whoever has it now.
     pub picture_inspecting: Option<AttachmentId>,
+    /// Tool requested when opening the picture editor asynchronously.
+    pub picture_inspecting_tool: crate::model::PictureEditTool,
     /// Whether the cropper asked for follows focus: asked for from the keys
     /// or with a screen reader, as `ui::overlay::followed` says at the time
     /// of asking. A file opens the cropper only once its size is read, in a
@@ -1815,6 +1817,7 @@ impl App {
             sticker_draft: None,
             picture_edit: None,
             picture_inspecting: None,
+            picture_inspecting_tool: crate::model::PictureEditTool::Crop,
             picture_edit_followed: None,
             picture_applying: Default::default(),
             picture_origins: Default::default(),
@@ -5440,12 +5443,15 @@ impl App {
                                 }
                             });
                             if let Some(path) = source {
-                                self.picture_edit = Some(crate::model::PictureEdit::new(
-                                    target,
-                                    crate::model::PictureSource::File(path),
-                                    width,
-                                    height,
-                                ));
+                                self.picture_edit = Some(
+                                    crate::model::PictureEdit::new(
+                                        target,
+                                        crate::model::PictureSource::File(path),
+                                        width,
+                                        height,
+                                    )
+                                    .with_tool(self.picture_inspecting_tool),
+                                );
                             }
                         }
                         Err(error) => self.toast_error(error),
@@ -5763,6 +5769,8 @@ impl App {
                     Ok(parts) => {
                         self.gb.status_publish_text.clear();
                         self.gb.status_publish_caption.clear();
+                        self.gb.status_creator = crate::gb::StatusCreatorMode::Closed;
+                        self.gb.status_privacy_open = false;
                         self.toast(format!("Status published ({parts} part(s))"));
                     }
                     Err(err) => self.toast_error(format!("Status publish failed: {err}")),
@@ -7962,6 +7970,56 @@ impl App {
         self.focus_composer = true;
     }
 
+    /// Opens the picture editor on `target`, directly selecting `tool` (`Crop`, `Paint`, or `Blur`).
+    fn open_picture_editor(
+        &mut self,
+        target: AttachmentId,
+        tool: crate::model::PictureEditTool,
+        ctx: &egui::Context,
+    ) {
+        self.picture_inspecting = None;
+        self.picture_inspecting_tool = tool;
+        self.picture_edit_followed = Some(crate::ui::overlay::followed(ctx));
+        let pasted = match self.staged_at(target) {
+            Some(at) => match &self.pending[at].item {
+                Pending::Picture {
+                    width,
+                    height,
+                    rgba,
+                    ..
+                } => Some((*width as u32, *height as u32, rgba.clone())),
+                Pending::File(_) | Pending::Document(_) => None,
+            },
+            None => None,
+        };
+        let file = match self.staged_at(target) {
+            Some(at) => match &self.pending[at].item {
+                Pending::File(path) => Some(path.clone()),
+                Pending::Picture { .. } | Pending::Document(_) => None,
+            },
+            None => None,
+        };
+        if let Some((width, height, rgba)) = pasted {
+            self.picture_edit = Some(
+                crate::model::PictureEdit::new(
+                    target,
+                    crate::model::PictureSource::Pasted(rgba),
+                    width,
+                    height,
+                )
+                .with_tool(tool),
+            );
+        } else if let Some(path) = file {
+            if let Some(origin) = self.picture_origins.get(&target).cloned() {
+                self.picture_edit =
+                    Some(crate::model::PictureEdit::from_origin(target, origin).with_tool(tool));
+            } else if Pending::is_picture_file(&path) {
+                self.picture_inspecting = Some(target);
+                self.backend.send(Command::InspectPicture { target, path });
+            }
+        }
+    }
+
     /// Sends pending files, attaching the caption to the first.
     fn send_pending(
         &mut self,
@@ -9951,51 +10009,10 @@ impl App {
                 self.set_pending_view_once(view_once);
             }
             Action::EditPicture(target) => {
-                // Whatever was being waited for is not what is wanted now.
-                self.picture_inspecting = None;
-                self.picture_edit_followed = Some(crate::ui::overlay::followed(ctx));
-                // Read out before anything is written back, so the borrow of
-                // the strip ends here.
-                let pasted = match self.staged_at(target) {
-                    Some(at) => match &self.pending[at].item {
-                        Pending::Picture {
-                            width,
-                            height,
-                            rgba,
-                            ..
-                        } => Some((*width as u32, *height as u32, rgba.clone())),
-                        Pending::File(_) | Pending::Document(_) => None,
-                    },
-                    None => None,
-                };
-                let file = match self.staged_at(target) {
-                    Some(at) => match &self.pending[at].item {
-                        Pending::File(path) => Some(path.clone()),
-                        Pending::Picture { .. } | Pending::Document(_) => None,
-                    },
-                    None => None,
-                };
-                if let Some((width, height, rgba)) = pasted {
-                    self.picture_edit = Some(crate::model::PictureEdit::new(
-                        target,
-                        crate::model::PictureSource::Pasted(rgba),
-                        width,
-                        height,
-                    ));
-                } else if let Some(path) = file {
-                    // A picture that was cropped before opens on the original
-                    // with the crop it had, so cropping it again does not
-                    // stack another lossy pass on the one before it.
-                    if let Some(origin) = self.picture_origins.get(&target).cloned() {
-                        self.picture_edit =
-                            Some(crate::model::PictureEdit::from_origin(target, origin));
-                    } else if Pending::is_picture_file(&path) {
-                        // Its size has to be read before the cropper can open
-                        // on it, and only this answer may open it.
-                        self.picture_inspecting = Some(target);
-                        self.backend.send(Command::InspectPicture { target, path });
-                    }
-                }
+                self.open_picture_editor(target, crate::model::PictureEditTool::Crop, ctx);
+            }
+            Action::EditPictureWithTool { target, tool } => {
+                self.open_picture_editor(target, tool, ctx);
             }
             Action::ApplyPictureEdit => {
                 if let Some(edit) = self.picture_edit.take() {
@@ -10027,7 +10044,53 @@ impl App {
                 self.picture_edit = None;
                 self.picture_inspecting = None;
             }
+            Action::ApplyVideoEdit {
+                target,
+                source,
+                spec,
+            } => {
+                if self.gb.video_edit_busy.contains(&target) {
+                    return;
+                }
+                let original = self
+                    .gb
+                    .video_origins
+                    .get(&target)
+                    .map(|(orig, _)| orig.clone())
+                    .unwrap_or(source);
+                if spec.is_identity() {
+                    if let Some(at) = self.staged_at(target) {
+                        self.pending[at].item = Pending::File(original.clone());
+                        self.pending[at].preview = None;
+                    }
+                    self.gb.video_origins.remove(&target);
+                    self.gb.video_edits.insert(target, spec);
+                    self.video.stop();
+                    return;
+                }
+                self.gb.video_edit_busy.insert(target);
+                let cache_dir = self.dirs.media_cache_dir().join("video-edits");
+                let tx = self.gb.ensure_bg_channel();
+                let waker = self.waker.clone();
+                std::thread::spawn(move || {
+                    let result = crate::backend::video_edit::render_edited_video(
+                        &original,
+                        spec,
+                        &cache_dir,
+                    );
+                    let _ = tx.send(crate::gb::GbBgEvent::VideoEditReady {
+                        target,
+                        original,
+                        spec,
+                        result,
+                    });
+                    waker.wake();
+                });
+            }
             Action::ClearPending => {
+                self.gb.video_edits.clear();
+                self.gb.video_origins.clear();
+                self.gb.video_edit_busy.clear();
                 self.composer.clear();
                 self.composer_mentions.clear();
                 self.extra_mentions.clear();
@@ -10648,7 +10711,11 @@ impl App {
                 self.mark_settings_dirty();
                 self.sync_gb_to_workers();
             }
-            Action::GbPublishStatusText { text } => {
+            Action::GbPublishStatusText {
+                text,
+                background_argb,
+                font,
+            } => {
                 let trimmed = text.trim().to_owned();
                 let audience = self.gb.status_audience();
                 if trimmed.is_empty() {
@@ -10671,7 +10738,8 @@ impl App {
                     self.gb.status_publish_progress = None;
                     self.backend.send(Command::PublishStatusText {
                         text: trimmed,
-                        background_argb: None,
+                        background_argb,
+                        font,
                         audience,
                     });
                 }
@@ -10712,6 +10780,117 @@ impl App {
                         });
                         waker.wake();
                     }
+                });
+            }
+            Action::GbPickStatusMediaDraft => {
+                let tx = self.gb.ensure_bg_channel();
+                let waker = self.waker.clone();
+                std::thread::spawn(move || {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter(
+                            "Media",
+                            &["jpg", "jpeg", "png", "webp", "mp4", "mov", "mkv", "webm"],
+                        )
+                        .pick_file()
+                    {
+                        let event = if crate::backend::status_publisher::is_video_path(&path) {
+                            let dur = crate::backend::video_edit::probe_duration_secs(&path)
+                                .unwrap_or(0.0);
+                            crate::gb::GbBgEvent::StatusMediaDraftLoaded(
+                                crate::gb::StatusMediaDraft::Video {
+                                    path,
+                                    spec: crate::backend::video_edit::VideoEditSpec::full(dur),
+                                },
+                            )
+                        } else {
+                            match std::fs::read(&path)
+                                .map_err(|e| e.to_string())
+                                .and_then(|bytes| crate::backend::picture_edit::inspect(&bytes))
+                            {
+                                Ok((width, height)) => {
+                                    let edit = crate::model::PictureEdit::new(
+                                        0,
+                                        crate::model::PictureSource::File(path.clone()),
+                                        width,
+                                        height,
+                                    );
+                                    crate::gb::GbBgEvent::StatusMediaDraftLoaded(
+                                        crate::gb::StatusMediaDraft::Photo { path, edit },
+                                    )
+                                }
+                                Err(err) => crate::gb::GbBgEvent::ToastErr(err),
+                            }
+                        };
+                        let _ = tx.send(event);
+                        waker.wake();
+                    }
+                });
+            }
+            Action::GbPublishStatusDraft => {
+                let audience = self.gb.status_audience();
+                if audience.mode == crate::gb::StatusAudienceMode::OnlyShareWith
+                    && audience.jids.is_empty()
+                {
+                    self.toast_error(
+                        crate::i18n::gettext(
+                            self.locale,
+                            "Select at least one contact who can see this status.",
+                        )
+                        .into_owned(),
+                    );
+                    return;
+                }
+                let crate::gb::StatusCreatorMode::Media(draft) = self.gb.status_creator.clone()
+                else {
+                    return;
+                };
+                let hd = self.gb.status_publish_hd;
+                let segment_secs = self.gb.status_publish_seg_secs;
+                let caption = self.gb.status_publish_caption.clone();
+                let cache_dir = self.dirs.media_cache_dir().join("status-edits");
+                let tx = self.gb.ensure_bg_channel();
+                let waker = self.waker.clone();
+                self.gb.status_publish_busy = true;
+                self.gb.status_publish_progress = None;
+                self.video.stop();
+                std::thread::spawn(move || {
+                    let rendered = match *draft {
+                        crate::gb::StatusMediaDraft::Photo { path, edit } => {
+                            if edit.is_modified() {
+                                crate::backend::picture_edit::write(
+                                    &edit.source,
+                                    edit.width,
+                                    edit.height,
+                                    edit.crop,
+                                    edit.turns,
+                                    &edit.strokes,
+                                    &cache_dir,
+                                )
+                            } else {
+                                Ok(path)
+                            }
+                        }
+                        crate::gb::StatusMediaDraft::Video { path, spec } => {
+                            if spec.is_identity() {
+                                Ok(path)
+                            } else {
+                                crate::backend::video_edit::render_edited_video(
+                                    &path,
+                                    spec,
+                                    &cache_dir,
+                                )
+                            }
+                        }
+                    };
+                    let event = crate::gb::GbBgEvent::StatusDraftReady {
+                        result: rendered,
+                        hd,
+                        segment_secs,
+                        caption,
+                        audience,
+                    };
+                    let _ = tx.send(event);
+                    waker.wake();
                 });
             }
             Action::GbCancelStatusPublish => {
@@ -13637,10 +13816,9 @@ impl App {
     fn tick_video(&mut self, ctx: &egui::Context) {
         let on_status = self.page == Page::Status || matches!(self.dialog, Some(Dialog::GbStatuses));
         let status_video = on_status
-            && self
-                .video
-                .message()
-                .is_some_and(|message| message.starts_with("status-video-"));
+            && self.video.message().is_some_and(|message| {
+                message.starts_with("status-video-") || message == "status-draft-video"
+            });
         let pending_video = !self.pending.is_empty()
             && self
                 .video
@@ -15517,6 +15695,62 @@ impl App {
                                 segment_secs,
                                 audience,
                             });
+                        }
+                    }
+                    crate::gb::GbBgEvent::StatusMediaDraftLoaded(draft) => {
+                        self.video.stop();
+                        self.gb.status_selected = None;
+                        self.gb.status_show_composer = false;
+                        self.gb.status_privacy_open = false;
+                        self.gb.status_publish_caption.clear();
+                        self.gb.status_creator =
+                            crate::gb::StatusCreatorMode::Media(Box::new(draft));
+                    }
+                    crate::gb::GbBgEvent::StatusDraftReady {
+                        result,
+                        hd,
+                        segment_secs,
+                        caption,
+                        audience,
+                    } => match result {
+                        Ok(path) => {
+                            let caption = Some(caption.trim().to_owned()).filter(|s| !s.is_empty());
+                            self.backend.send(Command::PublishStatusMedia {
+                                path,
+                                caption,
+                                hd,
+                                segment_secs,
+                                audience,
+                            });
+                        }
+                        Err(err) => {
+                            self.gb.status_publish_busy = false;
+                            self.gb.status_publish_progress = None;
+                            self.toast_error(err);
+                        }
+                    },
+                    crate::gb::GbBgEvent::VideoEditReady {
+                        target,
+                        original,
+                        spec,
+                        result,
+                    } => {
+                        self.gb.video_edit_busy.remove(&target);
+                        match result {
+                            Ok(edited_path) => {
+                                if let Some(at) = self.staged_at(target) {
+                                    self.pending[at].item = Pending::File(edited_path);
+                                    self.pending[at].preview = None;
+                                    self.gb.video_origins.insert(target, (original, spec));
+                                    self.gb.video_edits.insert(target, spec);
+                                    self.video.stop();
+                                    self.toast(crate::i18n::gettext(
+                                        self.locale,
+                                        "Video edits applied",
+                                    ));
+                                }
+                            }
+                            Err(err) => self.toast_error(err),
                         }
                     }
                     crate::gb::GbBgEvent::BackupExportTarget(dest) => {
@@ -30396,6 +30630,8 @@ mod tests {
             deleted_by_sender: false,
             viewed: false,
             viewers: Vec::new(),
+            background_argb: None,
+            font: crate::gb::StatusTextFont::Sans,
         };
         app.gb.upsert_status(make_status("st-hidden"));
         app.gb.upsert_status(make_status("st-visible"));
@@ -31881,6 +32117,8 @@ mod app_lock_tests {
                 deleted_by_sender: false,
                 viewed: false,
                 viewers: Vec::new(),
+            background_argb: None,
+            font: crate::gb::StatusTextFont::Sans,
             }),
             true,
         );

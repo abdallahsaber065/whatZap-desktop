@@ -406,61 +406,79 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     };
     let exceeds_limit =
         selected_size.is_some_and(|size| size > crate::model::WHATSAPP_MAX_DOCUMENT_BYTES);
-    let mut edit = false;
+    let mut edit_tool: Option<crate::model::PictureEditTool> = None;
     let mut close = false;
     let mut toggle_documents: Option<bool> = None;
     let mut toggle_photo_hd: Option<bool> = None;
     let mut toggle_view_once: Option<bool> = None;
+    let mut apply_video_edit: Option<(std::path::PathBuf, crate::backend::video_edit::VideoEditSpec)> =
+        None;
+
+    // Prepare video edit spec (duration probed off-thread) when a video is staged inline.
+    let mut video_spec: Option<crate::backend::video_edit::VideoEditSpec> = None;
+    let mut video_source_for_edit: Option<std::path::PathBuf> = None;
+    let video_busy = app.gb.video_edit_busy.contains(&target);
+    if is_inline_video
+        && !as_documents
+        && let Some(ref vpath) = video_path
+    {
+        let origin_path = app
+            .gb
+            .video_origins
+            .get(&target)
+            .map(|(p, _)| p.clone())
+            .unwrap_or_else(|| vpath.clone());
+        let probed = super::video_editor::probe_video_duration(ui.ctx(), &origin_path);
+        let entry = app
+            .gb
+            .video_edits
+            .entry(target)
+            .or_insert_with(|| crate::backend::video_edit::VideoEditSpec::full(probed.unwrap_or(0.0)));
+        if entry.total_secs <= 0.1
+            && let Some(dur) = probed
+        {
+            *entry = crate::backend::video_edit::VideoEditSpec::full(dur);
+        }
+        video_spec = Some(*entry);
+        video_source_for_edit = Some(origin_path);
+    }
+    let applied_video_spec = app.gb.video_origins.get(&target).map(|(_, s)| *s);
+
     ui.painter()
         .rect_filled(ui.available_rect_before_wrap(), 0.0, palette.surface);
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        ui.add_space(12.0);
-        if total > 1 {
-            let counter = format!("{} / {}", selected + 1, total);
-            Frame::new()
-                .fill(palette.surface_hover)
-                .corner_radius(10.0)
-                .inner_margin(Margin::symmetric(8, 3))
-                .show(ui, |ui| {
-                    theme::text(
-                        ui,
-                        counter,
-                        theme::tabular(fastframe_fonts::Weight::Medium, 12.0),
-                        palette.text,
-                    );
-                });
-            if theme::soft_button(
-                ui,
-                &palette,
-                Some(Icon::Trash),
-                &crate::i18n::gettext(locale, "Clear all"),
-                false,
-            )
-            .clicked()
-            {
-                close = true;
-            }
-        }
-        if let Some(size) = selected_size {
-            let size_color = if exceeds_limit {
-                palette.danger
-            } else {
-                palette.secondary
-            };
-            theme::text(
-                ui,
-                crate::util::bytes(size),
-                theme::tabular(fastframe_fonts::Weight::Medium, 12.0),
-                size_color,
-            );
-        }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add_space(8.0);
+    ui.add_space(8.0);
+
+    // Unified Official-WhatsApp top toolbar:
+    // Left: Close + counter/size | Center: Photo/Video editor tools | Right: View-once / HD / File pills
+    let header_rect = ui
+        .allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover())
+        .0;
+    let side_pad = 12.0;
+    let left_w = 170.0_f32.min(header_rect.width() * 0.28);
+    let right_w = 240.0_f32.min(header_rect.width() * 0.34);
+    let left_box = Rect::from_min_max(
+        pos2(header_rect.left() + side_pad, header_rect.top()),
+        pos2(header_rect.left() + side_pad + left_w, header_rect.bottom()),
+    );
+    let right_box = Rect::from_min_max(
+        pos2(header_rect.right() - side_pad - right_w, header_rect.top()),
+        pos2(header_rect.right() - side_pad, header_rect.bottom()),
+    );
+    let center_box = Rect::from_min_max(
+        pos2(left_box.right() + 6.0, header_rect.top()),
+        pos2((right_box.left() - 6.0).max(left_box.right() + 6.0), header_rect.bottom()),
+    );
+
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(left_box)
+            .layout(Layout::left_to_right(Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
             if theme::icon_button(
                 ui,
                 Icon::X,
-                20.0,
+                19.0,
                 palette.secondary,
                 palette.text,
                 &crate::i18n::gettext(locale, "Discard attachments"),
@@ -470,71 +488,205 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             {
                 close = true;
             }
-            if can_edit {
-                edit = theme::icon_button(
+            if total > 1 {
+                let counter = format!("{} / {}", selected + 1, total);
+                Frame::new()
+                    .fill(palette.surface_hover)
+                    .corner_radius(10.0)
+                    .inner_margin(Margin::symmetric(8, 3))
+                    .show(ui, |ui| {
+                        theme::text(
+                            ui,
+                            counter,
+                            theme::tabular(fastframe_fonts::Weight::Medium, 12.0),
+                            palette.text,
+                        );
+                    });
+                if theme::icon_button(
                     ui,
-                    Icon::Pencil,
-                    20.0,
+                    Icon::Trash,
+                    16.0,
                     palette.secondary,
-                    palette.text,
-                    &crate::i18n::gettext(locale, "Edit picture"),
+                    palette.danger,
+                    &crate::i18n::gettext(locale, "Clear all"),
                 )
-                .tab_stop(Stop::ReviewEdit)
-                .clicked();
-            }
-        });
-    });
-    if has_photos || has_media_files || can_view_once || exceeds_limit {
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.add_space(12.0);
-            if can_view_once && !exceeds_limit {
-                let vo_label = crate::i18n::gettext(locale, "View once");
-                if ui.checkbox(&mut view_once, vo_label.as_ref()).changed() {
-                    toggle_view_once = Some(view_once);
+                .clicked()
+                {
+                    close = true;
                 }
             }
-            if has_photos {
-                let hd_label =
-                    crate::i18n::gettext(locale, "Send photo in HD (original quality)");
-                if ui.checkbox(&mut photo_hd, hd_label.as_ref()).changed() {
-                    toggle_photo_hd = Some(photo_hd);
+            if let Some(size) = selected_size {
+                let size_color = if exceeds_limit {
+                    palette.danger
+                } else {
+                    palette.secondary
+                };
+                theme::text(
+                    ui,
+                    crate::util::bytes(size),
+                    theme::tabular(fastframe_fonts::Weight::Medium, 11.5),
+                    size_color,
+                );
+            }
+        },
+    );
+
+    // Center floating tool pill: direct 1-click Photo (Crop/Paint/Blur) or Video (Mute/Rotate/Apply) tools.
+    super::image_editor::paint_centered_bar(
+        ui,
+        center_box,
+        ("review-center-bar", can_edit, video_spec.is_some()),
+        |ui| {
+            if can_edit {
+                Frame::new()
+                    .fill(palette.panel)
+                    .stroke(Stroke::new(1.0, palette.outline))
+                    .corner_radius(egui::CornerRadius::same(99))
+                    .inner_margin(Margin::symmetric(8, 4))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            let crop_resp = review_tool_icon(
+                                ui,
+                                &palette,
+                                Icon::Maximize,
+                                &crate::i18n::gettext(locale, "Edit picture"),
+                            )
+                            .tab_stop(Stop::ReviewEdit);
+                            if crop_resp.clicked() {
+                                edit_tool = Some(crate::model::PictureEditTool::Crop);
+                            }
+                            if review_tool_icon(
+                                ui,
+                                &palette,
+                                Icon::Pencil,
+                                &crate::i18n::gettext(locale, "Paint"),
+                            )
+                            .clicked()
+                            {
+                                edit_tool = Some(crate::model::PictureEditTool::Paint);
+                            }
+                            if review_tool_icon(
+                                ui,
+                                &palette,
+                                Icon::EyeOff,
+                                &crate::i18n::gettext(locale, "Blur"),
+                            )
+                            .clicked()
+                            {
+                                edit_tool = Some(crate::model::PictureEditTool::Blur);
+                            }
+                        });
+                    });
+            } else if let Some(ref mut spec) = video_spec {
+                let can_apply = match applied_video_spec {
+                    Some(prev) => prev != *spec,
+                    None => !spec.is_identity(),
+                };
+                let outcome = super::video_editor::video_toolbar(
+                    ui,
+                    &palette,
+                    locale,
+                    spec,
+                    video_busy,
+                    true,
+                    can_apply,
+                );
+                if (outcome.apply_clicked || outcome.reset_clicked)
+                    && let Some(ref orig) = video_source_for_edit
+                {
+                    apply_video_edit = Some((orig.clone(), *spec));
                 }
             }
+        },
+    );
+
+    // Right: crisp Official-WhatsApp toggle pills (View once, HD, File).
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(right_box)
+            .layout(Layout::right_to_left(Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
             if has_media_files {
-                let label =
-                    crate::i18n::gettext(locale, "Send as file / document (up to 2 GB)");
-                if ui.checkbox(&mut as_documents, label.as_ref()).changed() {
+                let tip = crate::i18n::gettext(locale, "Send as file / document (up to 2 GB)");
+                if theme::soft_button(
+                    ui,
+                    &palette,
+                    Some(Icon::FileText),
+                    &crate::i18n::gettext(locale, "File"),
+                    as_documents,
+                )
+                .on_hover_text(tip.as_ref())
+                .clicked()
+                {
+                    as_documents = !as_documents;
                     toggle_documents = Some(as_documents);
                 }
             }
-            if exceeds_limit {
-                theme::icon(ui, Icon::CircleAlert, 15.0, palette.danger);
-                theme::text(
-                    ui,
-                    crate::i18n::gettext(
-                        locale,
-                        "File exceeds WhatsApp's 2 GB limit and cannot be sent.",
-                    ),
-                    theme::medium(12.0),
-                    palette.danger,
-                );
-            } else if is_inline_video
-                && selected_size.is_some_and(|size| size > max_inline_video_bytes)
-            {
-                theme::text(
-                    ui,
-                    crate::i18n::gettext(
-                        locale,
-                        "Large video: will be compressed or sent as document according to settings.",
-                    ),
-                    theme::regular(11.5),
-                    palette.secondary,
-                );
+            if has_photos {
+                let tip = crate::i18n::gettext(locale, "Send photo in HD (original quality)");
+                if theme::soft_button(ui, &palette, None, "HD", photo_hd)
+                    .on_hover_text(tip.as_ref())
+                    .clicked()
+                {
+                    photo_hd = !photo_hd;
+                    toggle_photo_hd = Some(photo_hd);
+                }
             }
+            if can_view_once && !exceeds_limit {
+                let vo_label = crate::i18n::gettext(locale, "View once");
+                if theme::soft_button(ui, &palette, Some(Icon::Timer), &vo_label, view_once)
+                    .on_hover_text(
+                        crate::i18n::gettext(
+                            locale,
+                            "Send as view once (can only be opened once)",
+                        )
+                        .as_ref(),
+                    )
+                    .clicked()
+                {
+                    view_once = !view_once;
+                    toggle_view_once = Some(view_once);
+                }
+            }
+        },
+    );
+
+    if exceeds_limit {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.add_space(12.0);
+            theme::icon(ui, Icon::CircleAlert, 15.0, palette.danger);
+            theme::text(
+                ui,
+                crate::i18n::gettext(
+                    locale,
+                    "File exceeds WhatsApp's 2 GB limit and cannot be sent.",
+                ),
+                theme::medium(12.0),
+                palette.danger,
+            );
+        });
+    } else if is_inline_video
+        && selected_size.is_some_and(|size| size > max_inline_video_bytes)
+    {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.add_space(12.0);
+            theme::text(
+                ui,
+                crate::i18n::gettext(
+                    locale,
+                    "Large video: will be compressed or sent as document according to settings.",
+                ),
+                theme::regular(11.5),
+                palette.secondary,
+            );
         });
     }
-    let rect = ui.available_rect_before_wrap().shrink(20.0);
+
+    let rect = ui.available_rect_before_wrap().shrink(16.0);
     let mut video_actions: Vec<Action> = Vec::new();
     if rect.is_positive() {
         if let Some(vpath) = &video_path {
@@ -550,39 +702,44 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 .is_some_and(|s| matches!(s.state, crate::video::State::Playing));
             let is_loading = vstatus.is_some() && active_frame.is_none();
 
-            // Reserve space at the bottom for the file name / size label.
-            let footer_h = 26.0;
+            // Reserve space below the video frame for the interactive trim timeline + filename.
+            let show_trim = video_spec
+                .as_ref()
+                .is_some_and(|s| s.total_secs > 0.5 && !as_documents);
+            let trim_h = if show_trim { 66.0 } else { 0.0 };
+            let footer_h = 22.0;
             let media_rect = Rect::from_min_max(
                 rect.min,
                 pos2(
                     rect.right(),
-                    (rect.bottom() - footer_h).max(rect.top() + 40.0),
+                    (rect.bottom() - trim_h - footer_h - 8.0).max(rect.top() + 60.0),
                 ),
             );
 
+            let turns = video_spec.map_or(0, |s| s.turns % 4);
             let fit = if let Some(ref frame) = active_frame {
-                let fsize = frame.size_vec2();
+                let raw = frame.size_vec2();
+                let fsize = if turns % 2 == 1 {
+                    vec2(raw.y, raw.x)
+                } else {
+                    raw
+                };
                 let scale = (media_rect.width() / fsize.x.max(1.0))
                     .min(media_rect.height() / fsize.y.max(1.0));
                 let fit = Rect::from_center_size(media_rect.center(), fsize * scale);
-                ui.painter().image(
-                    frame.id(),
-                    fit,
-                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                    Color32::WHITE,
-                );
+                super::image_editor::paint_turned(ui, frame.id(), fit, turns);
                 fit
             } else if let Some(ref tex) = poster {
-                let fsize = tex.size_vec2();
+                let raw = tex.size_vec2();
+                let fsize = if turns % 2 == 1 {
+                    vec2(raw.y, raw.x)
+                } else {
+                    raw
+                };
                 let scale = (media_rect.width() / fsize.x.max(1.0))
                     .min(media_rect.height() / fsize.y.max(1.0));
                 let fit = Rect::from_center_size(media_rect.center(), fsize * scale);
-                ui.painter().image(
-                    tex.id(),
-                    fit,
-                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                    Color32::WHITE,
-                );
+                super::image_editor::paint_turned(ui, tex.id(), fit, turns);
                 fit
             } else {
                 let box_w = media_rect.width().min(360.0);
@@ -633,7 +790,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
 
             if let Some(ref st) = vstatus {
-                // Keep the control bar wide enough for speed + volume even on portrait videos.
+                // Keep playback inside `[start_secs .. end_secs]` when trimmed.
+                if let Some(spec) = video_spec
+                    && is_playing
+                    && !spec.is_identity()
+                    && applied_video_spec.is_none()
+                    && spec.total_secs > 0.0
+                    && st.position.as_secs_f32() > spec.end_secs + 0.15
+                {
+                    video_actions.push(Action::SeekVideo {
+                        message: video_key.clone(),
+                        fraction: (spec.start_secs / spec.total_secs).clamp(0.0, 1.0),
+                    });
+                }
                 let bar_w = fit.width().max(340.0_f32.min(media_rect.width()));
                 let controls_rect = Rect::from_min_max(
                     pos2(fit.center().x - bar_w / 2.0, fit.top()),
@@ -656,27 +825,62 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 );
             }
 
-            let footer_rect =
-                Rect::from_min_max(pos2(rect.left(), media_rect.bottom() + 4.0), rect.max);
-            let mut footer = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(footer_rect)
-                    .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
-            );
-            let meta_txt = match selected_size {
-                Some(size) => format!("{name} · {}", crate::util::bytes(size)),
-                None => name.clone(),
-            };
-            theme::text(
-                &mut footer,
-                meta_txt,
-                theme::regular(12.0),
-                if exceeds_limit {
-                    palette.danger
-                } else {
-                    palette.secondary
-                },
-            );
+            // Interactive filmstrip trim timeline directly under the video frame.
+            if show_trim && let Some(ref mut spec) = video_spec {
+                let trim_w = rect.width().min(560.0);
+                let trim_rect = Rect::from_min_size(
+                    pos2(rect.center().x - trim_w * 0.5, media_rect.bottom() + 8.0),
+                    vec2(trim_w, trim_h),
+                );
+                let playhead = vstatus.as_ref().map(|s| s.position.as_secs_f32());
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(trim_rect)
+                        .layout(Layout::top_down(Align::Min)),
+                    |ui| {
+                        if let Some(seek_secs) = super::video_editor::video_trim_timeline(
+                            ui,
+                            &palette,
+                            locale,
+                            ("pending-trim", target),
+                            spec,
+                            playhead,
+                            None,
+                        ) && vstatus.is_some()
+                            && spec.total_secs > 0.0
+                        {
+                            video_actions.push(Action::SeekVideo {
+                                message: video_key.clone(),
+                                fraction: (seek_secs / spec.total_secs).clamp(0.0, 1.0),
+                            });
+                        }
+                    },
+                );
+            }
+
+            let footer_top = media_rect.bottom() + trim_h + 10.0;
+            let footer_rect = Rect::from_min_max(pos2(rect.left(), footer_top), rect.max);
+            if footer_rect.is_positive() {
+                let mut footer = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(footer_rect)
+                        .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
+                );
+                let meta_txt = match selected_size {
+                    Some(size) => format!("{name} · {}", crate::util::bytes(size)),
+                    None => name.clone(),
+                };
+                theme::text(
+                    &mut footer,
+                    meta_txt,
+                    theme::regular(11.5),
+                    if exceeds_limit {
+                        palette.danger
+                    } else {
+                        palette.secondary
+                    },
+                );
+            }
         } else if let Some(image) = image(ui, item) {
             if let Ok(egui::load::TexturePoll::Ready { texture }) =
                 image.load_for_size(ui.ctx(), rect.size())
@@ -727,6 +931,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         }
     }
+
+    if let Some(spec) = video_spec {
+        app.gb.video_edits.insert(target, spec);
+    }
+    if let Some((source, spec)) = apply_video_edit {
+        app.actions.push(Action::ApplyVideoEdit {
+            target,
+            source,
+            spec,
+        });
+    }
     app.actions.extend(video_actions);
     if let Some(vo) = toggle_view_once {
         app.actions.push(Action::SetPendingViewOnce(vo));
@@ -741,13 +956,44 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if let Some(as_docs) = toggle_documents {
         app.actions.push(Action::SetPendingAsDocuments(as_docs));
     }
-    if edit {
-        app.actions.push(Action::EditPicture(target));
+    if let Some(tool) = edit_tool {
+        app.actions.push(Action::EditPictureWithTool { target, tool });
     }
     if close {
         app.video.stop();
         app.actions.push(Action::ClearPending);
     }
+}
+
+/// Circular tool icon button inside the Attachment Review floating toolbar pill.
+fn review_tool_icon(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    icon: Icon,
+    tooltip: &str,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tooltip));
+    if ui.is_rect_visible(rect) {
+        if response.hovered() || response.has_focus() {
+            ui.painter()
+                .circle_filled(rect.center(), 14.5, palette.surface_hover);
+        }
+        theme::paint_icon(
+            ui,
+            icon,
+            rect,
+            16.0,
+            if response.hovered() {
+                palette.text
+            } else {
+                palette.secondary
+            },
+        );
+    }
+    response
+        .on_hover_text(tooltip)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 #[derive(Clone)]
@@ -757,7 +1003,7 @@ struct VideoPosterState {
     texture: Option<egui::TextureHandle>,
 }
 
-fn video_poster(ctx: &egui::Context, path: &std::path::Path) -> Option<egui::TextureHandle> {
+pub(crate) fn video_poster(ctx: &egui::Context, path: &std::path::Path) -> Option<egui::TextureHandle> {
     let key = egui::Id::unique("attachment-review-video-poster");
     let mut state = ctx.data(|data| data.get_temp::<VideoPosterState>(key));
     if let Some(ref mut current) = state

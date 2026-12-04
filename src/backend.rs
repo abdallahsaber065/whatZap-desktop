@@ -23,6 +23,7 @@ pub(crate) mod status_publisher;
 pub(crate) mod sticker_import;
 mod sticker_maker;
 pub(crate) mod sticker_store;
+pub(crate) mod video_edit;
 mod worker;
 pub use worker::{PINNED_CHATS, PLUS_PINNED_CHATS, host_owned_presence};
 
@@ -1375,6 +1376,7 @@ pub enum Command {
     PublishStatusText {
         text: String,
         background_argb: Option<u32>,
+        font: crate::gb::StatusTextFont,
         audience: crate::gb::StatusAudienceSpec,
     },
     /// Publishes an image or auto-segmented video WhatsApp Status update (`status@broadcast`).

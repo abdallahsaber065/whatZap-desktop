@@ -3924,6 +3924,104 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     height,
                 ));
             }
+            "crop-paint" => {
+                let (photo, _) = sample_files(app);
+                let (width, height) = image::image_dimensions(&photo).unwrap_or((4, 3));
+                let target = app.stage(crate::app::Pending::File(photo.clone()));
+                app.picture_edit = Some(
+                    crate::model::PictureEdit::new(
+                        target,
+                        crate::model::PictureSource::File(photo),
+                        width,
+                        height,
+                    )
+                    .with_tool(crate::model::PictureEditTool::Paint),
+                );
+            }
+            "staged-video" => {
+                let dir = app.dirs.media_cache_dir();
+                let video = stock::save(&dir, "demo-video.mp4", stock::VIDEO);
+                let target = app.stage(crate::app::Pending::File(video.clone()));
+                let total = crate::backend::video_edit::probe_duration_secs(&video)
+                    .filter(|d| *d > 0.5)
+                    .unwrap_or(12.0);
+                let mut spec = crate::backend::video_edit::VideoEditSpec::full(total);
+                spec.start_secs = (total * 0.15).min(total - 1.0).max(0.0);
+                spec.end_secs = (total * 0.85).max(spec.start_secs + 1.0).min(total);
+                app.gb.video_edits.insert(target, spec);
+                app.composer = "Trimmed clip preview".into();
+            }
+            kind @ ("status" | "status-text" | "status-photo" | "status-video") => {
+                let now = crate::util::now();
+                app.page = crate::model::Page::Status;
+                app.gb.statuses.clear();
+                app.gb.statuses.push(crate::gb::StatusEntry {
+                    id: "demo-st-1".into(),
+                    sender: "491701111111@s.whatsapp.net".into(),
+                    sender_name: Some("Jonas".into()),
+                    timestamp: now.saturating_sub(900),
+                    kind: crate::gb::StatusKind::Text,
+                    text: Some("Good morning from Berlin!".into()),
+                    background_argb: Some(crate::gb::STATUS_TEXT_BACKGROUNDS[0].0),
+                    font: crate::gb::StatusTextFont::Bold,
+                    media_path: None,
+                    mime: None,
+                    viewed: false,
+                    deleted_by_sender: false,
+                    viewers: Vec::new(),
+                });
+                app.gb.statuses.push(crate::gb::StatusEntry {
+                    id: "demo-st-2".into(),
+                    sender: "491702222222@s.whatsapp.net".into(),
+                    sender_name: Some("Mira".into()),
+                    timestamp: now.saturating_sub(3600),
+                    kind: crate::gb::StatusKind::Text,
+                    text: Some("Shipped the new build today".into()),
+                    background_argb: Some(crate::gb::STATUS_TEXT_BACKGROUNDS[2].0),
+                    font: crate::gb::StatusTextFont::Sans,
+                    media_path: None,
+                    mime: None,
+                    viewed: true,
+                    deleted_by_sender: false,
+                    viewers: Vec::new(),
+                });
+                app.gb.status_selected = None;
+                match kind {
+                    "status-text" => {
+                        app.gb.status_creator = crate::gb::StatusCreatorMode::Text;
+                        app.gb.status_publish_text = "Building WhatZap Desktop!".into();
+                        app.gb.status_text_bg_idx = 1;
+                        app.gb.status_text_font = crate::gb::StatusTextFont::Bold;
+                    }
+                    "status-photo" => {
+                        let (photo, _) = sample_files(app);
+                        let (width, height) = image::image_dimensions(&photo).unwrap_or((4, 3));
+                        let edit = crate::model::PictureEdit::new(
+                            0,
+                            crate::model::PictureSource::File(photo.clone()),
+                            width,
+                            height,
+                        );
+                        app.gb.status_creator = crate::gb::StatusCreatorMode::Media(Box::new(
+                            crate::gb::StatusMediaDraft::Photo { path: photo, edit },
+                        ));
+                    }
+                    "status-video" => {
+                        let dir = app.dirs.media_cache_dir();
+                        let video = stock::save(&dir, "demo-video.mp4", stock::VIDEO);
+                        let total = crate::backend::video_edit::probe_duration_secs(&video)
+                            .filter(|d| *d > 0.5)
+                            .unwrap_or(45.0);
+                        let spec = crate::backend::video_edit::VideoEditSpec::full(total);
+                        app.gb.status_creator = crate::gb::StatusCreatorMode::Media(Box::new(
+                            crate::gb::StatusMediaDraft::Video { path: video, spec },
+                        ));
+                    }
+                    _ => {
+                        app.gb.status_creator = crate::gb::StatusCreatorMode::Closed;
+                    }
+                }
+            }
             "archived" => app.show_archived = true,
             "labels" | "label-chips" => labels_sample(app),
             "label-filter" => {
