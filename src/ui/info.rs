@@ -1156,11 +1156,18 @@ fn gb_chat_controls(app: &mut App, ui: &mut egui::Ui, shown: &Shown) {
                     },
                 );
                 let mut hide = media_hidden;
-                let label = crate::i18n::gettext(locale, "Hide media in this chat");
-                if ui.checkbox(&mut hide, label.as_ref()).changed() {
-                    app.actions
-                        .push(Action::GbToggleChatMediaHidden(id.to_owned()));
-                }
+                theme::text(
+                    ui,
+                    crate::i18n::gettext(locale, "Hide media in this chat"),
+                    theme::regular(13.0),
+                    palette.text,
+                );
+                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::switch(ui, &palette, &mut hide).changed() {
+                        app.actions
+                            .push(Action::GbToggleChatMediaHidden(id.to_owned()));
+                    }
+                });
             });
 
             // (42) Per-chat download policy ComboBox
@@ -1175,14 +1182,23 @@ fn gb_chat_controls(app: &mut App, ui: &mut egui::Ui, shown: &Shown) {
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     let current = crate::i18n::gettext(locale, dl_policy.label());
                     egui::ComboBox::from_id_salt(("gb-chat-dl-policy", id))
-                        .selected_text(current.as_ref())
-                        .width(156.0)
+                        .selected_text(theme::hint_text(
+                            ui,
+                            current.as_ref(),
+                            theme::regular(13.0),
+                            palette.text,
+                        ))
+                        .width(164.0)
                         .show_ui(ui, |ui| {
                             for policy in crate::gb::ChatDownloadPolicy::ALL {
                                 let label = crate::i18n::gettext(locale, policy.label());
-                                if ui
-                                    .selectable_label(policy == dl_policy, label.as_ref())
-                                    .clicked()
+                                let item = theme::hint_text(
+                                    ui,
+                                    label.as_ref(),
+                                    theme::regular(13.0),
+                                    palette.text,
+                                );
+                                if ui.selectable_label(policy == dl_policy, item).clicked()
                                     && policy != dl_policy
                                 {
                                     app.actions.push(Action::GbSetChatDownloadPolicy(
@@ -1220,13 +1236,22 @@ fn gb_chat_controls(app: &mut App, ui: &mut egui::Ui, shown: &Shown) {
                             Some(action) => crate::i18n::gettext(locale, action.label()),
                         };
                         egui::ComboBox::from_id_salt(("gb-chat-call-block", id))
-                            .selected_text(selected_label.as_ref())
-                            .width(156.0)
+                            .selected_text(theme::hint_text(
+                                ui,
+                                selected_label.as_ref(),
+                                theme::regular(13.0),
+                                palette.text,
+                            ))
+                            .width(164.0)
                             .show_ui(ui, |ui| {
                                 let allow_label = crate::i18n::gettext(locale, "Allow");
-                                if ui
-                                    .selectable_label(call_block.is_none(), allow_label.as_ref())
-                                    .clicked()
+                                let allow_item = theme::hint_text(
+                                    ui,
+                                    allow_label.as_ref(),
+                                    theme::regular(13.0),
+                                    palette.text,
+                                );
+                                if ui.selectable_label(call_block.is_none(), allow_item).clicked()
                                     && call_block.is_some()
                                 {
                                     app.actions
@@ -1234,11 +1259,14 @@ fn gb_chat_controls(app: &mut App, ui: &mut egui::Ui, shown: &Shown) {
                                 }
                                 for action in crate::gb::CallBlockAction::ALL {
                                     let label = crate::i18n::gettext(locale, action.label());
+                                    let item = theme::hint_text(
+                                        ui,
+                                        label.as_ref(),
+                                        theme::regular(13.0),
+                                        palette.text,
+                                    );
                                     if ui
-                                        .selectable_label(
-                                            call_block == Some(action),
-                                            label.as_ref(),
-                                        )
+                                        .selectable_label(call_block == Some(action), item)
                                         .clicked()
                                         && call_block != Some(action)
                                     {
@@ -1363,7 +1391,12 @@ fn members(app: &mut App, ui: &mut egui::Ui, shown: &Shown, window: f32, _photo:
             ui.add(
                 egui::TextEdit::singleline(&mut app.gb.group_member_search)
                     .id_salt(("group-member-search", id))
-                    .hint_text(hint.as_ref())
+                    .hint_text(theme::hint_text(
+                        ui,
+                        hint.as_ref(),
+                        theme::regular(13.0),
+                        palette.dim,
+                    ))
                     .desired_width((ui.available_width() - clear_space).max(80.0)),
             );
             if !app.gb.group_member_search.is_empty()
@@ -1649,23 +1682,24 @@ fn members(app: &mut App, ui: &mut egui::Ui, shown: &Shown, window: f32, _photo:
 
     let mut chosen: Option<(String, crate::group_admin::MemberChange)> = None;
     let mut toggled_selection: Option<String> = None;
-    // Give the group members list generous preview height even in docked mode
-    // before needing to expand, while keeping virtualized scrolling smooth.
+    // Guarantee at least 7–8 members are immediately visible (14 in full view)
+    // without the outer ScrollArea squashing the inner virtualized list down to
+    // 1–3 rows; groups with <= cap members render inline with no inner scrollbar.
     let row_height = 34.0;
-    let max_rows = if app.settings.info_full_view {
-        32.0
+    let cap_rows = if app.settings.info_full_view {
+        ((window * 0.72) / row_height).floor().clamp(10.0, 18.0)
     } else {
-        22.0
+        ((window * 0.55) / row_height).floor().clamp(7.0, 10.0)
     };
-    let rows = ((window * 0.78) / row_height)
-        .floor()
-        .clamp(10.0, max_rows);
+    let shown_rows = (filtered.len() as f32).clamp(1.0, cap_rows);
+    let list_height = row_height * shown_rows;
     let mut open = None;
     // `show_rows` reads the spacing from outside its closure.
     ui.spacing_mut().item_spacing.y = 0.0;
     egui::ScrollArea::vertical()
         .id_salt(("members", id))
-        .max_height(row_height * rows)
+        .min_scrolled_height(list_height)
+        .max_height(list_height)
         .auto_shrink([false, true])
         .show_rows(ui, row_height, filtered.len(), |ui, range| {
             for &idx in &filtered[range] {

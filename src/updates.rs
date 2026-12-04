@@ -25,7 +25,7 @@ pub const CONFIG: UpdateConfig = UpdateConfig {
     publisher_key: Some(include_str!("../assets/update-public-key.hex")),
     additional_publisher_keys: &[],
     ..UpdateConfig::new(
-        "abdallahsaber065/zapfast-plus",
+        "abdallahsaber065/whatzap-desktop",
         "WhatZap Desktop",
         "zapfast",
         env!("CARGO_PKG_VERSION"),
@@ -440,7 +440,7 @@ pub fn download_distro_update(
         })?;
 
     let staging_dir = std::env::temp_dir().join(format!(
-        "zapfast-plus-update-{version}-{}",
+        "whatzap-desktop-update-{version}-{}",
         std::process::id()
     ));
     let _ = fs::remove_dir_all(&staging_dir);
@@ -652,7 +652,7 @@ mod tests {
         CONFIG.validate().unwrap();
         assert_eq!(CONFIG.current_version, env!("CARGO_PKG_VERSION"));
         assert_eq!(CONFIG.slug, "zapfast");
-        assert_eq!(CONFIG.repository, "abdallahsaber065/zapfast-plus");
+        assert_eq!(CONFIG.repository, "abdallahsaber065/whatzap-desktop");
         assert!(CONFIG.publisher_key.is_some());
         assert!(CONFIG.macos.bundle_ids.contains(&"me.paolino.fastsapp"));
     }

@@ -37,9 +37,9 @@
 
     <Icon Id="ZapFastIcon" SourceFile="$(sys.SOURCEFILEDIR)zapfast.ico" />
     <Property Id="ARPPRODUCTICON" Value="ZapFastIcon" />
-    <Property Id="ARPURLINFOABOUT" Value="https://github.com/abdallahsaber065/zapfast-plus" />
-    <Property Id="ARPHELPLINK" Value="https://github.com/abdallahsaber065/zapfast-plus/issues" />
-    <Property Id="ARPURLUPDATEINFO" Value="https://github.com/abdallahsaber065/zapfast-plus/releases" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/abdallahsaber065/whatzap-desktop" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/abdallahsaber065/whatzap-desktop/issues" />
+    <Property Id="ARPURLUPDATEINFO" Value="https://github.com/abdallahsaber065/whatzap-desktop/releases" />
     <Property Id="ARPCOMMENTS" Value="© 2026 Abdallah Saber (based on ZapFast by Carmine Paolino). MIT License. Not affiliated with WhatsApp or Meta." />
     <Property Id="ARPNOMODIFY" Value="1" />
     <Property Id="ARPNOREPAIR" Value="1" />

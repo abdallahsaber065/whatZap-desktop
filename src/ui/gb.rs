@@ -5686,8 +5686,37 @@ pub(super) fn download_manager_card(ui: &mut egui::Ui, app: &mut App) {
                 for (icon, key, flag, needs_master) in items {
                     let lbl = gettext(locale, key);
                     let active = *flag && (!needs_master || master_auto);
-                    if theme::soft_button(ui, &palette, Some(icon), lbl.as_ref(), active).clicked()
-                    {
+                    let fill = if active {
+                        palette.accent.gamma_multiply(0.18)
+                    } else {
+                        palette.panel
+                    };
+                    let stroke = if active {
+                        Stroke::new(1.0, palette.accent.gamma_multiply(0.55))
+                    } else {
+                        Stroke::new(1.0, palette.outline)
+                    };
+                    let fg = if active {
+                        palette.accent
+                    } else {
+                        palette.secondary
+                    };
+                    let resp = Frame::new()
+                        .fill(fill)
+                        .stroke(stroke)
+                        .corner_radius(CornerRadius::same(99))
+                        .inner_margin(Margin::symmetric(10, 5))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 5.0;
+                                theme::icon(ui, icon, 14.0, fg);
+                                theme::text(ui, lbl.as_ref(), theme::medium(12.5), fg);
+                            });
+                        })
+                        .response
+                        .interact(Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if resp.clicked() {
                         if needs_master && !master_auto {
                             *flag = true;
                             toggled_non_sticker_on = true;
@@ -5800,7 +5829,20 @@ pub(super) fn download_manager_card(ui: &mut egui::Ui, app: &mut App) {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 theme::icon(ui, item_icon, 16.0, palette.accent);
-                                theme::text(ui, &item.name, theme::medium(12.5), palette.text);
+                                let display_name: std::borrow::Cow<'_, str> = match item.name.as_str() {
+                                    "Photo" => gettext(locale, "Photo"),
+                                    "Video" => gettext(locale, "Video"),
+                                    "Audio" => gettext(locale, "Audio"),
+                                    "Sticker" => gettext(locale, "Sticker"),
+                                    "Document" => gettext(locale, "Document"),
+                                    other => std::borrow::Cow::Borrowed(other),
+                                };
+                                theme::text(
+                                    ui,
+                                    display_name.as_ref(),
+                                    theme::medium(12.5),
+                                    palette.text,
+                                );
                                 theme::text(
                                     ui,
                                     format!("• {size_lbl} • {status_lbl}"),

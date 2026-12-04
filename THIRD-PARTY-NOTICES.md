@@ -349,9 +349,9 @@ library.  If this is what you want to do, use the GNU Lesser General
 Public License instead of this License.
 ```
 
-## Noto Sans Arabic
+## IBM Plex Sans Arabic
 
-`assets/fonts/NotoSansArabic.ttf`, built into WhatZap Desktop, is Google's
-Noto Sans Arabic variable font (<https://github.com/notofonts/arabic>),
-distributed under the SIL Open Font License, Version 1.1 (see
-`assets/fonts/NotoSansArabic-LICENSE.txt`).
+`assets/fonts/IBMPlexSansArabic-{Regular,Medium,SemiBold,Bold}.ttf`, built into
+WhatZap Desktop, is IBM's Plex Sans Arabic typeface
+(<https://github.com/IBM/plex>), distributed under the SIL Open Font License,
+Version 1.1 (see `assets/fonts/IBMPlexSansArabic-LICENSE.txt`).

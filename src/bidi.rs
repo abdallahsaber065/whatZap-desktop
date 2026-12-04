@@ -240,14 +240,21 @@ fn reorder_row<'a>(
     placed.sort_by(|a, b| a.key.cmp(&b.key).then(a.glyphs.start.cmp(&b.glyphs.start)));
 
     let glyph_vertices = row.visuals.glyph_vertex_range.clone();
+    let vertex_counts = glyph_vertex_counts(&row.glyphs, &glyph_vertices);
     let mut cursor = 0.0f32;
     let mut deco: Vec<Moved> = Vec::new();
     for atom in &placed {
         let delta = cursor - atom.min_x;
         if delta.abs() > 0.01 {
-            for glyph in &mut row.glyphs[atom.glyphs.clone()] {
+            for index in atom.glyphs.clone() {
+                let glyph = &mut row.glyphs[index];
                 glyph.pos.x += delta;
-                shift_glyph_mesh(&mut row.visuals.mesh, glyph, egui::vec2(delta, 0.0));
+                shift_glyph_mesh(
+                    &mut row.visuals.mesh,
+                    glyph,
+                    vertex_counts[index],
+                    egui::vec2(delta, 0.0),
+                );
             }
         }
         deco.push(Moved {
@@ -276,14 +283,24 @@ fn reorder_row<'a>(
                     continue;
                 }
                 glyph.pos.x += extra;
-                shift_glyph_mesh(&mut row.visuals.mesh, glyph, egui::vec2(extra, 0.0));
+                shift_glyph_mesh(
+                    &mut row.visuals.mesh,
+                    glyph,
+                    vertex_counts[index],
+                    egui::vec2(extra, 0.0),
+                );
             }
             let mut pen = 0.0f32;
             for index in replacement {
                 let glyph = &mut row.glyphs[index];
                 let delta = pen - glyph.pos.x;
                 glyph.pos.x = pen;
-                shift_glyph_mesh(&mut row.visuals.mesh, glyph, egui::vec2(delta, 0.0));
+                shift_glyph_mesh(
+                    &mut row.visuals.mesh,
+                    glyph,
+                    vertex_counts[index],
+                    egui::vec2(delta, 0.0),
+                );
                 pen += glyph.advance_width;
             }
             cursor += extra;
@@ -309,8 +326,9 @@ fn reorder_row<'a>(
             .then(left.cmp(&right))
     });
     let glyphs = std::mem::take(&mut row.glyphs);
-    row.glyphs = order.into_iter().map(|index| glyphs[index]).collect();
-    repack_glyph_vertices(row);
+    row.glyphs = order.iter().map(|&index| glyphs[index]).collect();
+    let reordered_counts: Vec<usize> = order.iter().map(|&index| vertex_counts[index]).collect();
+    repack_glyph_vertices(row, &reordered_counts);
     let content_right = row.glyphs.iter().map(Glyph::max_x).fold(0.0_f32, f32::max);
     row.size.x = row.size.x.max(content_right).max(cursor);
 }
@@ -549,14 +567,28 @@ fn content_right(glyphs: &[Glyph]) -> f32 {
 fn shift_all(row: &mut egui::epaint::text::Row, delta: f32) {
     for glyph in &mut row.glyphs {
         glyph.pos.x += delta;
-        shift_glyph_mesh(&mut row.visuals.mesh, glyph, egui::vec2(delta, 0.0));
     }
-    let glyphs = row.visuals.glyph_vertex_range.clone();
-    for (index, vertex) in row.visuals.mesh.vertices.iter_mut().enumerate() {
-        if !glyphs.contains(&index) {
-            vertex.pos.x += delta;
-        }
+    for vertex in &mut row.visuals.mesh.vertices {
+        vertex.pos.x += delta;
     }
+}
+
+/// Number of mesh vertices owned by each glyph in `tessellate_glyphs` order.
+///
+/// `epaint::tessellate_glyphs` emits each glyph's primary quad immediately
+/// followed by any `extra_glyphs` (such as Arabic diacritics, decomposed dots,
+/// or combining marks), so glyph `i` owns `glyphs[i].first_vertex..next`.
+fn glyph_vertex_counts(glyphs: &[Glyph], glyph_vertices: &Range<usize>) -> Vec<usize> {
+    let mut counts = Vec::with_capacity(glyphs.len());
+    for (index, glyph) in glyphs.iter().enumerate() {
+        let start = glyph.first_vertex as usize;
+        let next = glyphs
+            .get(index + 1)
+            .map_or(glyph_vertices.end, |next| next.first_vertex as usize);
+        let end = next.min(glyph_vertices.end);
+        counts.push(end.saturating_sub(start));
+    }
+    counts
 }
 
 fn refresh_bounds(galley: &mut Galley) {
@@ -584,12 +616,12 @@ fn refresh_bounds(galley: &mut Galley) {
     }
 }
 
-fn shift_glyph_mesh(mesh: &mut Mesh, glyph: &Glyph, delta: Vec2) {
-    if glyph.uv_rect.is_nothing() || delta == Vec2::ZERO {
+fn shift_glyph_mesh(mesh: &mut Mesh, glyph: &Glyph, vertex_count: usize, delta: Vec2) {
+    if vertex_count == 0 || delta == Vec2::ZERO {
         return;
     }
     let start = glyph.first_vertex as usize;
-    let end = (start + 4).min(mesh.vertices.len());
+    let end = start.saturating_add(vertex_count).min(mesh.vertices.len());
     for vertex in &mut mesh.vertices[start..end] {
         vertex.pos += delta;
     }
@@ -637,20 +669,21 @@ fn shift_decorations(mesh: &mut Mesh, glyph_vertices: &Range<usize>, moved: &[Mo
     }
 }
 
-/// Pack glyph quads into logical order so selection vertex ranges stay contiguous.
-fn repack_glyph_vertices(row: &mut egui::epaint::text::Row) {
+/// Pack glyph quads (including any multi-glyph cluster extra quads) into
+/// logical order so selection vertex ranges stay contiguous and no triangle
+/// indices ever dangle.
+fn repack_glyph_vertices(row: &mut egui::epaint::text::Row, counts: &[usize]) {
     let range = row.visuals.glyph_vertex_range.clone();
     if range.start > range.end || range.end > row.visuals.mesh.vertices.len() {
         return;
     }
-    let mut packed = Vec::new();
+    let mut packed = Vec::with_capacity(range.end - range.start);
     let mut remap = vec![u32::MAX; row.visuals.mesh.vertices.len()];
     for (index, slot) in remap.iter_mut().enumerate().take(range.start) {
         *slot = index as u32;
     }
-    for glyph in &mut row.glyphs {
+    for (glyph, &count) in row.glyphs.iter_mut().zip(counts.iter()) {
         let source = glyph.first_vertex as usize;
-        let count = if glyph.uv_rect.is_nothing() { 0 } else { 4 };
         glyph.first_vertex = (range.start + packed.len()) as u32;
         if count == 0 || source.saturating_add(count) > row.visuals.mesh.vertices.len() {
             continue;
@@ -661,29 +694,30 @@ fn repack_glyph_vertices(row: &mut egui::epaint::text::Row) {
         }
     }
     let old_len = range.end - range.start;
-    let shift = packed.len() as i32 - old_len as i32;
+    let packed_len = packed.len();
+    let shift = packed_len as i32 - old_len as i32;
     for (index, slot) in remap.iter_mut().enumerate().skip(range.end) {
         *slot = (index as i32 + shift) as u32;
     }
     let mut vertices =
-        Vec::with_capacity(range.start + packed.len() + remap.len().saturating_sub(range.end));
+        Vec::with_capacity(range.start + packed_len + remap.len().saturating_sub(range.end));
     vertices.extend_from_slice(&row.visuals.mesh.vertices[..range.start]);
     vertices.extend(packed);
     vertices.extend_from_slice(&row.visuals.mesh.vertices[range.end..]);
+    let vertex_count = vertices.len() as u32;
     row.visuals.mesh.vertices = vertices;
-    for index in &mut row.visuals.mesh.indices {
-        if let Some(mapped) = remap.get(*index as usize)
-            && *mapped != u32::MAX
-        {
-            *index = *mapped;
+
+    let mut valid_indices = Vec::with_capacity(row.visuals.mesh.indices.len());
+    for tri in row.visuals.mesh.indices.as_chunks::<3>().0 {
+        let a = remap.get(tri[0] as usize).copied().unwrap_or(u32::MAX);
+        let b = remap.get(tri[1] as usize).copied().unwrap_or(u32::MAX);
+        let c = remap.get(tri[2] as usize).copied().unwrap_or(u32::MAX);
+        if a < vertex_count && b < vertex_count && c < vertex_count {
+            valid_indices.extend_from_slice(&[a, b, c]);
         }
     }
-    let glyph_len = row
-        .glyphs
-        .iter()
-        .map(|glyph| usize::from(!glyph.uv_rect.is_nothing()) * 4)
-        .sum::<usize>();
-    row.visuals.glyph_vertex_range = range.start..range.start + glyph_len;
+    row.visuals.mesh.indices = valid_indices;
+    row.visuals.glyph_vertex_range = range.start..range.start + packed_len;
 }
 
 pub(crate) fn is_strong_rtl(c: char) -> bool {
@@ -1918,5 +1952,71 @@ mod tests {
             .families
             .insert(FontFamily::Monospace, vec!["inter".into()]);
         ctx.set_fonts(fonts);
+    }
+
+    #[test]
+    fn multi_glyph_rtl_clusters_keep_all_vertices_and_valid_triangles() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let text = "مَرْحَبًا بِكُمْ فِي الإِعْدَادَاتِ — WhatZap Desktop 123 — التَّنْزِيلَاتُ النَّشِطَةُ";
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let job = LayoutJob::simple(
+                text.to_owned(),
+                crate::theme::regular(16.0),
+                egui::Color32::WHITE,
+                260.0,
+            );
+            let before = ui.painter().layout_job(job.clone());
+            let before_verts: usize = before
+                .rows
+                .iter()
+                .map(|placed| {
+                    let r = &placed.row.visuals.glyph_vertex_range;
+                    r.end - r.start
+                })
+                .sum();
+            let galley = layout_job(ui, job);
+            let after_verts: usize = galley
+                .rows
+                .iter()
+                .map(|placed| {
+                    let r = &placed.row.visuals.glyph_vertex_range;
+                    r.end - r.start
+                })
+                .sum();
+            assert_eq!(
+                after_verts, before_verts,
+                "bidi reordering must preserve every multi-glyph cluster vertex"
+            );
+            for placed in &galley.rows {
+                let mesh = &placed.row.visuals.mesh;
+                let vlen = mesh.vertices.len();
+                for tri in mesh.indices.as_chunks::<3>().0 {
+                    let a = tri[0] as usize;
+                    let b = tri[1] as usize;
+                    let c = tri[2] as usize;
+                    assert!(a < vlen && b < vlen && c < vlen, "dangling triangle index");
+                    let xs = [
+                        mesh.vertices[a].pos.x,
+                        mesh.vertices[b].pos.x,
+                        mesh.vertices[c].pos.x,
+                    ];
+                    let ys = [
+                        mesh.vertices[a].pos.y,
+                        mesh.vertices[b].pos.y,
+                        mesh.vertices[c].pos.y,
+                    ];
+                    let dx = xs.into_iter().fold(f32::NEG_INFINITY, f32::max)
+                        - xs.into_iter().fold(f32::INFINITY, f32::min);
+                    let dy = ys.into_iter().fold(f32::NEG_INFINITY, f32::max)
+                        - ys.into_iter().fold(f32::INFINITY, f32::min);
+                    assert!(
+                        dx < 48.0 && dy < 48.0,
+                        "stretched glitch triangle detected: {dx}x{dy}"
+                    );
+                }
+            }
+        });
+        out.textures_delta.clear();
     }
 }

@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/abdallahsaber065/zapfast-plus/releases"><strong>Download</strong></a> ·
+  <a href="https://github.com/abdallahsaber065/whatzap-desktop/releases"><strong>Download</strong></a> ·
   <a href="#your-chats-on-your-desktop">Features</a> ·
   <a href="#install">Install</a> ·
   <a href="#link-your-phone">Link your phone</a> ·
@@ -19,7 +19,7 @@
 
 <p align="center">
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/Built_with-Rust-21C063" alt="Built with Rust"></a>
-  <a href="https://github.com/abdallahsaber065/zapfast-plus/releases"><img src="https://img.shields.io/badge/Windows_%C2%B7_Linux_%C2%B7_macOS-24292f" alt="Windows, Linux, and macOS"></a>
+  <a href="https://github.com/abdallahsaber065/whatzap-desktop/releases"><img src="https://img.shields.io/badge/Windows_%C2%B7_Linux_%C2%B7_macOS-24292f" alt="Windows, Linux, and macOS"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-21C063" alt="MIT license"></a>
 </p>
 
@@ -60,7 +60,7 @@ The interface is available in **17 languages** (`en`, `ar`, `de`, `es`, `fr`,
 
 | Platform | Installation |
 |---|---|
-| **Windows (x64)** | Download the signed `.msi` installer or portable `.zip` from the [Releases page](https://github.com/abdallahsaber065/zapfast-plus/releases). |
+| **Windows (x64)** | Download the signed `.msi` installer or portable `.zip` from the [Releases page](https://github.com/abdallahsaber065/whatzap-desktop/releases). |
 | **Linux / macOS / From source** | Requires Rust `1.98+` (edition `2024`) and `cmake`. Build with `cargo build --release --locked`. |
 
 To preview the interface without linking an account:
@@ -85,7 +85,7 @@ what has already been stored locally.
 Every outbound connection maps directly to a user-facing feature (no telemetry or hosted backend):
 
 - **WhatsApp servers** (`whatsapp-rust`): messaging, calls, media, and status sync.
-- **GitHub Releases** (`github.com/abdallahsaber065/zapfast-plus`): update checks and Ed25519-signed downloads.
+- **GitHub Releases** (`github.com/abdallahsaber065/whatzap-desktop`): update checks and Ed25519-signed downloads.
 - **Optional on-demand services**: FFmpeg download (only if missing and confirmed, SHA-256 verified), Google Translate (only when clicking *Translate*), GIPHY (GIF search), jsDelivr CDN (optional emoji packs), and Signal CDN (`signal.art` sticker pack imports).
 
 ## Credits

@@ -2620,7 +2620,40 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.typing.clear();
                 app.scroll_to_bottom = true;
             }
+            "ar" => {
+                app.locale = crate::i18n::Locale::Arabic;
+                app.settings.interface_language = Some(crate::i18n::Locale::Arabic);
+            }
             "settings" => app.page = Page::Settings,
+            "settings-storage" => {
+                app.page = Page::Settings;
+                app.settings_tab = crate::model::SettingsTab::StorageFiles;
+            }
+            "downloads" => {
+                app.gb.active_downloads = vec![
+                    crate::gb::DownloadItemSnapshot {
+                        chat: SAMPLES[0].id.into(),
+                        message: "dl-1".into(),
+                        card: None,
+                        name: "Sticker".into(),
+                        size: 315_392,
+                        percent: 57,
+                        manual: false,
+                        queued: false,
+                    },
+                    crate::gb::DownloadItemSnapshot {
+                        chat: SAMPLES[0].id.into(),
+                        message: "dl-2".into(),
+                        card: None,
+                        name: "Photo".into(),
+                        size: 1_840_000,
+                        percent: 0,
+                        manual: false,
+                        queued: true,
+                    },
+                ];
+                app.dialog = Some(Dialog::GbDownloads);
+            }
             choice if choice.starts_with("settings-search=") => {
                 app.page = Page::Settings;
                 app.settings_search = choice["settings-search=".len()..].to_owned();

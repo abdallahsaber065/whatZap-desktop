@@ -1,12 +1,12 @@
 [package]
 name = "zapfast"
-version = "0.28.0"
+version = "0.29.0"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
 description = "A native WhatsApp client built with Rust and egui"
-homepage = "https://zapfast.rocks"
-repository = "https://github.com/abdallahsaber065/zapfast-plus"
+homepage = "https://github.com/abdallahsaber065/whatzap-desktop"
+repository = "https://github.com/abdallahsaber065/whatzap-desktop"
 keywords = ["whatsapp", "chat", "egui", "messaging"]
 categories = ["gui"]
 

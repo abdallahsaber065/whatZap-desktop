@@ -5251,3 +5251,15 @@ msgstr[2] "مصوّتان"
 msgstr[3] "{} مصوّتين"
 msgstr[4] "{} مصوّتًا"
 msgstr[5] "{} مصوّت"
+
+msgid "typing…"
+msgstr "يكتب الآن…"
+
+msgid "{name} is typing…"
+msgstr "{name} يكتب الآن…"
+
+msgid "{names} and {last} are typing…"
+msgstr "{names} و{last} يكتبون الآن…"
+
+msgid "Group"
+msgstr "مجموعة"

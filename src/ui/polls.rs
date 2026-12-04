@@ -423,10 +423,11 @@ pub fn results_button(
         rect.top(),
         Stroke::new(1.0, palette.secondary.gamma_multiply(0.2)),
     );
-    ui.painter().text(
+    theme::paint_text(
+        ui,
         rect.center(),
         egui::Align2::CENTER_CENTER,
-        crate::i18n::gettext(locale, "Show votes"),
+        crate::i18n::gettext(locale, "Show votes").as_ref(),
         theme::medium(13.5),
         if enabled {
             palette.link

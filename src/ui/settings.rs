@@ -522,7 +522,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                     if widgets::chip_button(
                                         ui,
                                         &palette,
-                                        tab.title(),
+                                        crate::i18n::gettext(locale, tab.title()).as_ref(),
                                         filter.is_empty() && app.settings_tab == tab,
                                     )
                                     .clicked()

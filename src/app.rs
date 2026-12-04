@@ -22791,7 +22791,7 @@ mod tests {
         app.apply_backend_event(
             Event::UpdateAvailable {
                 version: "0.23.0".into(),
-                url: "https://github.com/abdallahsaber065/zapfast-plus/releases/tag/v0.23.0".into(),
+                url: "https://github.com/abdallahsaber065/whatzap-desktop/releases/tag/v0.23.0".into(),
             },
             true,
         );
@@ -22803,7 +22803,7 @@ mod tests {
         app.apply_backend_event(
             Event::UpdateAvailable {
                 version: "0.23.0".into(),
-                url: "https://github.com/abdallahsaber065/zapfast-plus/releases/tag/v0.23.0".into(),
+                url: "https://github.com/abdallahsaber065/whatzap-desktop/releases/tag/v0.23.0".into(),
             },
             true,
         );
@@ -22812,7 +22812,7 @@ mod tests {
         app.apply_backend_event(
             Event::UpdateAvailable {
                 version: "0.24.0".into(),
-                url: "https://github.com/abdallahsaber065/zapfast-plus/releases/tag/v0.24.0".into(),
+                url: "https://github.com/abdallahsaber065/whatzap-desktop/releases/tag/v0.24.0".into(),
             },
             true,
         );

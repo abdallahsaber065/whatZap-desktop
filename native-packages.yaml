@@ -25,9 +25,9 @@ libraries:
     rpm: libstdc++.so.6()(64bit)
 nfpm:
   name: zapfast
-  maintainer: Lucas Apolinario <lucasapolinarioo@users.noreply.github.com>
-  homepage: https://github.com/abdallahsaber065/zapfast-plus
-  description: ZapFast Plus native WhatsApp client with privacy features and AMOLED Crimson theme
+  maintainer: Abdallah Saber <83897573+abdallahsaber065@users.noreply.github.com>
+  homepage: https://github.com/abdallahsaber065/whatzap-desktop
+  description: WhatZap Desktop native WhatsApp client built with Rust and egui
   license: MIT
   provides: [fastsapp]
   conflicts: [fastsapp]
@@ -107,8 +107,8 @@ nfpm:
 windows:
   signing:
     provider: azure-artifact-signing
-    description: ZapFast
-    publisher: PlentyLabs UG (haftungsbeschränkt) & Co. KG
+    description: WhatZap Desktop
+    publisher: Abdallah Saber
 targets:
   macos-universal:
     platform: macos
@@ -165,7 +165,7 @@ targets:
       local: dist/zapfast-v@VERSION@-aarch64-unknown-linux-gnu.tar.gz
       release_asset: zapfast-v@VERSION@-aarch64-unknown-linux-gnu.tar.gz
 release:
-  repository: abdallahsaber065/zapfast-plus
+  repository: abdallahsaber065/whatzap-desktop
   checksums: checksums.txt
   prereleases: true
 assets:
@@ -180,7 +180,7 @@ assets:
     local: dist/zapfast-v@VERSION@-macos-universal.dmg
   SOURCE:
     file: zapfast-@VERSION@.tar.gz
-    url: https://github.com/abdallahsaber065/zapfast-plus/archive/refs/tags/v@VERSION@.tar.gz
+    url: https://github.com/abdallahsaber065/whatzap-desktop/archive/refs/tags/v@VERSION@.tar.gz
     checksummed: false
     local: dist/zapfast-@VERSION@.tar.gz
 templates:

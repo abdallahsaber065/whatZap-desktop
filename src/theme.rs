@@ -855,12 +855,19 @@ pub fn apply(ctx: &egui::Context, palette: &Palette) {
 /// platform's font (Settings, Appearance, Font).
 static INTER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Whether the active UI language is Arabic, so Inter + bundled Noto Sans Arabic
-/// takes precedence over Windows' default Arabic glyphs for crisp typography.
+/// Whether the active UI language is Arabic, so Inter + bundled IBM Plex Sans
+/// Arabic takes precedence over Windows' default Arabic glyphs for crisp typography.
 static ARABIC_UI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Bundled Noto Sans Arabic variable font (SIL OFL 1.1, wght 100–900).
-const NOTO_SANS_ARABIC: &[u8] = include_bytes!("../assets/fonts/NotoSansArabic.ttf");
+/// Bundled static IBM Plex Sans Arabic faces (SIL OFL 1.1) — precomposed single
+/// glyphs per Arabic letter with clean geometric proportions at UI sizes.
+const IBM_PLEX_ARABIC_REGULAR: &[u8] =
+    include_bytes!("../assets/fonts/IBMPlexSansArabic-Regular.ttf");
+const IBM_PLEX_ARABIC_MEDIUM: &[u8] =
+    include_bytes!("../assets/fonts/IBMPlexSansArabic-Medium.ttf");
+const IBM_PLEX_ARABIC_SEMIBOLD: &[u8] =
+    include_bytes!("../assets/fonts/IBMPlexSansArabic-SemiBold.ttf");
+const IBM_PLEX_ARABIC_BOLD: &[u8] = include_bytes!("../assets/fonts/IBMPlexSansArabic-Bold.ttf");
 
 /// Chooses the interface's typeface and installs it. Call it before
 /// [`install`] with the saved choice, and again when the choice changes.
@@ -872,7 +879,7 @@ pub fn set_font(ctx: &egui::Context, font: crate::settings::FontChoice) {
 }
 
 /// Switches font priority when entering or leaving Arabic UI so Arabic renders
-/// with bundled Noto Sans Arabic across all four weights on every OS.
+/// with bundled IBM Plex Sans Arabic across all four weights on every OS.
 pub fn set_arabic_ui(ctx: &egui::Context, arabic: bool) {
     if ARABIC_UI.swap(arabic, std::sync::atomic::Ordering::AcqRel) != arabic {
         install_fonts(ctx);
@@ -886,7 +893,7 @@ pub fn inter_chosen() -> bool {
 }
 
 /// The typeface the interface is asked to draw with: the setting's, and
-/// always Inter in tests (or when Arabic UI is active so bundled Noto Sans
+/// always Inter in tests (or when Arabic UI is active so bundled IBM Plex Sans
 /// Arabic is never shadowed by legacy system Arabic faces).
 fn primary_font() -> fastframe_fonts::Primary {
     if cfg!(test)
@@ -900,7 +907,7 @@ fn primary_font() -> fastframe_fonts::Primary {
 }
 
 /// The chosen interface font at four weights (the platform's, or Inter
-/// where there is none), bundled Noto Sans Arabic for crisp Arabic at every
+/// where there is none), bundled IBM Plex Sans Arabic for crisp Arabic at every
 /// weight, egui's own fonts behind it, and installed fonts for the scripts it
 /// lacks, hinted as the desktop asks. Inter also draws the [`tabular`] timers.
 fn install_fonts(ctx: &egui::Context) {
@@ -914,18 +921,23 @@ fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-/// Registers bundled Noto Sans Arabic at each UI weight (`Regular` 400 through
-/// `Bold` 700), baseline-aligned and scaled to match Inter/Segoe UI.
+/// Registers bundled static IBM Plex Sans Arabic at each UI weight (`Regular`
+/// 400 through `Bold` 700), baseline-aligned and scaled to match Inter/Segoe UI.
 fn add_arabic(fonts: &mut egui::FontDefinitions) {
     use fastframe_fonts::Weight;
     for weight in Weight::ALL {
         let name = format!("zapfast-arabic-{}", weight.name());
-        let mut data = egui::FontData::from_static(NOTO_SANS_ARABIC);
-        data.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", weight.value())]);
-        // Align Noto Sans Arabic (asc 1.374, desc -0.738) to Inter's baseline
-        // center and lift its optical scale slightly to match Latin x-height.
-        data.tweak.scale = 1.06;
-        data.tweak.y_offset_factor = 0.046;
+        let bytes = match weight {
+            Weight::Regular => IBM_PLEX_ARABIC_REGULAR,
+            Weight::Medium => IBM_PLEX_ARABIC_MEDIUM,
+            Weight::SemiBold => IBM_PLEX_ARABIC_SEMIBOLD,
+            Weight::Bold => IBM_PLEX_ARABIC_BOLD,
+        };
+        let mut data = egui::FontData::from_static(bytes);
+        // Align IBM Plex Sans Arabic (asc 1.085, desc -0.415) to Inter's
+        // baseline center and match Latin optical x-height.
+        data.tweak.scale = 1.04;
+        data.tweak.y_offset_factor = 0.019;
         fonts
             .font_data
             .insert(name.clone(), std::sync::Arc::new(data));
@@ -936,7 +948,7 @@ fn add_arabic(fonts: &mut egui::FontDefinitions) {
     }
     if let Some(mono) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
         let pos = 1.min(mono.len());
-        mono.insert(pos, "zapfast-arabic-regular".to_owned());
+        mono.insert(pos, format!("zapfast-arabic-{}", Weight::Regular.name()));
     }
 }
 
@@ -2268,5 +2280,22 @@ mod tests {
         assert_eq!(hsl(0.0, 1.0, 0.5), Color32::from_rgb(255, 0, 0));
         assert_eq!(hsl(120.0, 1.0, 0.5), Color32::from_rgb(0, 255, 0));
         assert_eq!(hsl(240.0, 1.0, 0.5), Color32::from_rgb(0, 0, 255));
+    }
+
+    #[test]
+    fn every_font_family_entry_exists_in_font_data() {
+        let mut fonts = fastframe_fonts::FontSetup::default()
+            .primary(fastframe_fonts::Primary::Inter)
+            .definitions();
+        add_arabic(&mut fonts);
+        add_tabular(&mut fonts);
+        for (family, names) in &fonts.families {
+            for name in names {
+                assert!(
+                    fonts.font_data.contains_key(name),
+                    "FontFamily::{family:?} references missing font {name:?}"
+                );
+            }
+        }
     }
 }
