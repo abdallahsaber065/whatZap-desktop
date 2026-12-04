@@ -1211,7 +1211,7 @@ impl App {
         }
     }
 
-    /// Whether exactly one staged photo can be sent with WhatsApp's view-once
+    /// Whether exactly one staged photo or video can be sent with WhatsApp's view-once
     /// restriction. Documents and batches cannot carry this option.
     pub(crate) fn pending_supports_view_once(&self) -> bool {
         matches!(
@@ -1223,11 +1223,18 @@ impl App {
         ) || matches!(
             self.pending.as_slice(),
             [Staged { item: Pending::File(path), .. }]
-                if Pending::is_view_once_photo_file(path)
+                if Pending::is_view_once_media_file(path)
         )
     }
 
     fn set_pending_view_once(&mut self, view_once: bool) {
+        if view_once
+            && let [Staged { item, .. }] = self.pending.as_mut_slice()
+            && let Pending::Document(path) = item
+            && Pending::is_view_once_media_file(path)
+        {
+            *item = Pending::File(path.clone());
+        }
         self.pending_view_once = view_once && self.pending_supports_view_once();
     }
 
@@ -1286,6 +1293,16 @@ impl Pending {
         mime_guess2::from_path(path)
             .first_raw()
             .is_some_and(|mime| matches!(mime, "image/jpeg" | "image/png" | "image/webp"))
+    }
+
+    /// Whether this file can be sent as a WhatsApp view-once video.
+    pub fn is_view_once_video_file(path: &std::path::Path) -> bool {
+        crate::backend::status_publisher::is_video_path(path)
+    }
+
+    /// Whether this file can be sent as a WhatsApp view-once photo or video.
+    pub fn is_view_once_media_file(path: &std::path::Path) -> bool {
+        Self::is_view_once_photo_file(path) || Self::is_view_once_video_file(path)
     }
 }
 
@@ -2172,6 +2189,16 @@ impl App {
         self.gif_error = None;
         self.pending.clear();
         self.pending_view_once = false;
+        self.unsent_voice = None;
+        self.picture_edit = None;
+        self.picture_edit_followed = None;
+        self.sticker_preview = None;
+        self.sticker_preview_pending = false;
+        self.toasts.clear();
+        self.gb.status_publish_busy = false;
+        self.gb.status_publish_progress = None;
+        self.gb.status_viewers_open = false;
+        self.gb.chat_wallpaper.sync(None, &self.waker);
         self.forget_unstaged_pictures();
         self.invite = None;
         self.message_receipts = None;
@@ -2363,10 +2390,11 @@ impl App {
     /// What the conversation shows behind its bubbles, for the chat and the
     /// wallpaper preview alike.
     pub fn wallpaper(&self) -> crate::wallpaper::Look {
+        let account_id = &self.account().id;
         let override_wp = self
             .open_chat
             .as_ref()
-            .and_then(|chat| self.settings.gb.chat_wallpapers.get(chat));
+            .and_then(|chat| self.settings.gb.chat_wallpaper(account_id, chat));
         let mut color = override_wp
             .and_then(|wp| wp.color)
             .map(|c| c.color32(&self.palette))
@@ -4646,8 +4674,6 @@ impl App {
                 self.presence.insert(id, Presence { online, last_seen });
             }
             Event::Avatar { id, full, path } => {
-                let avatar_missing = path.is_none() && !full;
-                let avatar_chat = id.clone();
                 if path.is_some() {
                     self.block_status.remove(&id);
                 }
@@ -4682,12 +4708,6 @@ impl App {
                             String::new(),
                         ));
                     }
-                }
-                if live
-                    && avatar_missing
-                    && self.open_chat.as_deref() == Some(avatar_chat.as_str())
-                {
-                    self.maybe_auto_check_blocked(&avatar_chat);
                 }
             }
             Event::Gifs {
@@ -5739,6 +5759,11 @@ impl App {
                     Err(err) => self.toast_error(format!("Status publish failed: {err}")),
                 }
             }
+            Event::StatusViewed { status_id, viewer } => {
+                if self.gb.record_status_viewer(&status_id, viewer) {
+                    self.save_gb_statuses();
+                }
+            }
             Event::SelectiveCleanupPreview(result) => {
                 self.gb.cleanup_busy = false;
                 match result {
@@ -6078,6 +6103,13 @@ impl App {
                 crate::announcer::Category::Status,
                 crate::i18n::gettext(self.locale, "Connecting"),
             );
+        }
+        if matches!(
+            status,
+            LinkStatus::Disconnected { .. } | LinkStatus::PausedDnd | LinkStatus::LoggedOut
+        ) {
+            self.gb.status_publish_busy = false;
+            self.gb.status_publish_progress = None;
         }
         match &status {
             LinkStatus::Connected => {
@@ -7399,7 +7431,6 @@ impl App {
             self.account_mut().settings.last_chat = Some(id.clone());
             self.account_mut().mark_settings_dirty();
         }
-        self.maybe_auto_check_blocked(&id);
     }
 
     /// Cached block-detection report for a 1:1 contact, ignored if we blocked them.
@@ -7410,45 +7441,30 @@ impl App {
         self.block_status.get(chat)
     }
 
-    /// Dispatches a protocol + archive probe to check if `chat` has blocked us.
+    /// Dispatches a manual protocol + archive check for privacy and delivery signals.
     pub(crate) fn check_contact_blocked(&mut self, chat: ChatId, manual: bool) {
+        if !manual {
+            return;
+        }
         if !crate::blocking::eligible(&chat, self.me.as_deref(), self.me_lid.as_deref()) {
             return;
         }
         if self.blocklist.contains(&chat) {
             self.block_status.remove(&chat);
-            if manual {
-                self.toast(
-                    crate::i18n::gettext(self.locale, "You have blocked this contact.")
-                        .into_owned(),
-                );
-            }
+            self.toast(
+                crate::i18n::gettext(self.locale, "You have blocked this contact.").into_owned(),
+            );
             return;
         }
         if !self.is_connected() {
-            if manual {
-                self.toast_error(
-                    crate::i18n::gettext(
-                        self.locale,
-                        "Connect to WhatsApp to check if this contact blocked you.",
-                    )
-                    .into_owned(),
-                );
-            }
+            self.toast_error(
+                crate::i18n::gettext(
+                    self.locale,
+                    "Connect to WhatsApp to check privacy & delivery signals.",
+                )
+                .into_owned(),
+            );
             return;
-        }
-        const AUTO_COOLDOWN: Duration = Duration::from_secs(300);
-        if !manual {
-            if self.block_checking.contains(&chat) {
-                return;
-            }
-            if self
-                .block_check_at
-                .get(&chat)
-                .is_some_and(|at| at.elapsed() < AUTO_COOLDOWN)
-            {
-                return;
-            }
         }
         self.block_check_at.insert(chat.clone(), Instant::now());
         self.block_checking.insert(chat.clone());
@@ -7464,42 +7480,6 @@ impl App {
             we_blocked_them,
         });
     }
-
-    /// Runs a silent, rate-limited block probe when opening a direct chat that
-    /// shows suspicious signs (stuck 1-tick outgoing message or missing avatar)
-    /// and has no live presence.
-    fn maybe_auto_check_blocked(&mut self, chat: &str) {
-        if !self.is_connected()
-            || self.blocklist.contains(chat)
-            || !crate::blocking::eligible(chat, self.me.as_deref(), self.me_lid.as_deref())
-        {
-            return;
-        }
-        if self
-            .presence
-            .get(chat)
-            .is_some_and(|p| p.online || p.last_seen.is_some())
-        {
-            return;
-        }
-        let now = crate::util::now();
-        let has_stuck_last = self.chat(chat).is_some_and(|c| {
-            c.last.as_ref().is_some_and(|last| {
-                last.from_me
-                    && last.status == Delivery::Sent
-                    && now.saturating_sub(c.last_activity)
-                        >= crate::block_detect::MIN_STUCK_AGE_SECS
-            })
-        });
-        let missing_avatar = self
-            .avatars
-            .get(chat)
-            .is_some_and(|path| path.is_none());
-        if has_stuck_last || missing_avatar {
-            self.check_contact_blocked(chat.to_owned(), false);
-        }
-    }
-
     /// Returns keyboard focus to the open conversation when no search or
     /// overlay is active.
     fn refocus_composer(&mut self, ctx: &egui::Context) {
@@ -9450,8 +9430,13 @@ impl App {
                 include_media,
             } => {
                 if self.chat(&chat).is_some_and(|chat| !chat.locked) && self.chat_export.is_none() {
+                    let account_id = self.account().id.clone();
                     let include_media = if include_media
-                        && self.settings.gb.media_visibility_for(&chat).skip_media_export
+                        && self
+                            .settings
+                            .gb
+                            .media_visibility_for_account(&account_id, &chat)
+                            .skip_media_export
                     {
                         self.toast(
                             crate::i18n::gettext(
@@ -10130,6 +10115,7 @@ impl App {
                 delay_secs,
             } => {
                 let id = self.settings.gb.next_id();
+                let account_id = self.account().id.clone();
                 let chat_label = self
                     .chat(&chat)
                     .map(|c| self.chat_title(c))
@@ -10137,6 +10123,7 @@ impl App {
                 let remind_at = crate::util::now().saturating_add(delay_secs.max(60));
                 self.settings.gb.reminders.push(crate::gb::MessageReminder {
                     id,
+                    account_id: Some(account_id),
                     chat,
                     chat_label,
                     message_id,
@@ -10144,10 +10131,10 @@ impl App {
                     remind_at,
                 });
                 self.mark_settings_dirty();
-                self.toast(format!(
-                    "Lembrete definido para {}",
-                    crate::gb::format_local_short(remind_at)
-                ));
+                self.toast(
+                    crate::i18n::gettext(self.locale, "Reminder set for {time}")
+                        .replace("{time}", &crate::gb::format_local_short(remind_at)),
+                );
             }
             Action::GbDismissReminder(id) => {
                 self.gb.active_reminders.retain(|r| r.id != id);
@@ -10172,7 +10159,13 @@ impl App {
                 });
             }
             Action::GbDownloadAllChatMedia(chat) => {
-                if self.settings.gb.media_visibility_for(&chat).skip_media_export {
+                let account_id = self.account().id.clone();
+                if self
+                    .settings
+                    .gb
+                    .media_visibility_for_account(&account_id, &chat)
+                    .skip_media_export
+                {
                     self.toast_error(
                         crate::i18n::gettext(
                             self.locale,
@@ -10284,18 +10277,23 @@ impl App {
                 }
             }
             Action::GbSetChatWallpaper { chat, color, image } => {
+                let account_id = self.account().id.clone();
                 if color.is_none() && image.is_none() {
-                    self.settings.gb.chat_wallpapers.remove(&chat);
+                    self.settings.gb.remove_chat_wallpaper(&account_id, &chat);
                     self.toast(crate::i18n::gettext(
                         self.locale,
                         "Chat wallpaper restored to default",
                     ));
                 } else {
-                    self.settings
-                        .gb
-                        .chat_wallpapers
-                        .insert(chat, crate::gb::ChatWallpaper { color, image });
-                    self.toast("Papel de parede desta conversa atualizado");
+                    self.settings.gb.set_chat_wallpaper(
+                        &account_id,
+                        &chat,
+                        crate::gb::ChatWallpaper { color, image },
+                    );
+                    self.toast(crate::i18n::gettext(
+                        self.locale,
+                        "Chat wallpaper updated",
+                    ));
                 }
                 self.mark_settings_dirty();
             }
@@ -10380,6 +10378,7 @@ impl App {
                     self.toast_error("Digite a mensagem para agendar.");
                 } else {
                     let id = self.settings.gb.next_id();
+                    let account_id = self.account().id.clone();
                     let chat_label = self
                         .chat(&chat)
                         .map(|c| self.chat_title(c))
@@ -10390,6 +10389,7 @@ impl App {
                         .scheduled_messages
                         .push(crate::gb::ScheduledMessage {
                             id,
+                            account_id: Some(account_id),
                             chat,
                             chat_label,
                             text: trimmed,
@@ -10542,47 +10542,43 @@ impl App {
                 self.gb.forward_strip_tag = true;
             }
             Action::GbToggleChatMediaHidden(chat) => {
-                let hidden = {
-                    let entry = self
-                        .settings
-                        .gb
-                        .chat_media_visibility
-                        .entry(chat.clone())
-                        .or_default();
-                    let next = !entry.hide_in_chat;
-                    entry.hide_in_chat = next;
-                    entry.skip_external_save = next;
-                    entry.skip_media_export = next;
-                    if entry.is_default() {
-                        self.settings.gb.chat_media_visibility.remove(&chat);
-                    }
-                    next
-                };
-                if !hidden {
+                let account_id = self.account().id.clone();
+                let mut vis = self
+                    .settings
+                    .gb
+                    .media_visibility_for_account(&account_id, &chat);
+                let next = !vis.hide_in_chat;
+                vis.hide_in_chat = next;
+                vis.skip_external_save = next;
+                vis.skip_media_export = next;
+                self.settings
+                    .gb
+                    .set_media_visibility_for_account(&account_id, &chat, vis);
+                if !next {
                     self.gb.revealed_hidden_media.retain(|(c, _)| c != &chat);
                 }
                 self.mark_settings_dirty();
                 self.sync_gb_to_workers();
                 self.backend.send(Command::SetGbMediaVisibility(
-                    self.settings.gb.private_media_chats(),
+                    self.settings
+                        .gb
+                        .private_media_chats_for_account(&account_id),
                 ));
             }
             Action::GbSetChatMediaVisibility(chat, vis) => {
-                if vis.is_default() {
-                    self.settings.gb.chat_media_visibility.remove(&chat);
-                } else {
-                    self.settings
-                        .gb
-                        .chat_media_visibility
-                        .insert(chat.clone(), vis);
-                }
+                let account_id = self.account().id.clone();
+                self.settings
+                    .gb
+                    .set_media_visibility_for_account(&account_id, &chat, vis);
                 if !vis.hide_in_chat {
                     self.gb.revealed_hidden_media.retain(|(c, _)| c != &chat);
                 }
                 self.mark_settings_dirty();
                 self.sync_gb_to_workers();
                 self.backend.send(Command::SetGbMediaVisibility(
-                    self.settings.gb.private_media_chats(),
+                    self.settings
+                        .gb
+                        .private_media_chats_for_account(&account_id),
                 ));
             }
             Action::GbRevealHiddenMedia { chat, message } => {
@@ -10707,6 +10703,11 @@ impl App {
                         waker.wake();
                     }
                 });
+            }
+            Action::GbCancelStatusPublish => {
+                self.gb.status_publish_busy = false;
+                self.gb.status_publish_progress = None;
+                self.backend.send(Command::CancelStatusPublish);
             }
             Action::GbToggleWatchStatus(chat) => {
                 let watching = self.settings.gb.toggle_watch_status(&chat);
@@ -15212,12 +15213,8 @@ impl App {
     /// Pushes current GB privacy/media/status settings and per-account
     /// auto-download state to all account workers.
     pub fn sync_gb_to_workers(&self) {
-        let base = self.settings.gb.worker_config();
-        let mut active_cfg = base.clone();
-        active_cfg.auto_download = self.account().settings.auto_download;
-        self.backend.send(Command::SetGbConfig(active_cfg));
         for account in &self.accounts {
-            let mut cfg = base.clone();
+            let mut cfg = self.settings.gb.worker_config_for(&account.id);
             cfg.auto_download = account.settings.auto_download;
             account.backend.send(Command::SetGbConfig(cfg));
         }
@@ -15450,13 +15447,10 @@ impl App {
                         }
                     }
                     crate::gb::GbBgEvent::ChatWallpaperPicked { chat, path } => {
-                        let entry = self.settings.gb.chat_wallpapers.entry(chat).or_insert(
-                            crate::gb::ChatWallpaper {
-                                color: None,
-                                image: None,
-                            },
-                        );
-                        entry.image = Some(path);
+                        let account_id = self.account().id.clone();
+                        self.settings
+                            .gb
+                            .set_chat_wallpaper_image(&account_id, &chat, path);
                         self.mark_settings_dirty();
                         self.toast("Imagem de papel de parede aplicada nesta conversa");
                     }
@@ -15546,11 +15540,13 @@ impl App {
                 }
             }
         }
-        let wanted_wp = self
-            .open_chat
-            .as_ref()
-            .and_then(|chat| self.settings.gb.chat_wallpapers.get(chat))
-            .and_then(|wp| wp.image.as_deref());
+        let wanted_wp = {
+            let account_id = &self.account().id;
+            self.open_chat
+                .as_ref()
+                .and_then(|chat| self.settings.gb.chat_wallpaper(account_id, chat))
+                .and_then(|wp| wp.image.as_deref())
+        };
         self.gb.chat_wallpaper.sync(wanted_wp, &self.waker);
 
         let now = crate::util::now();
@@ -15567,100 +15563,135 @@ impl App {
             }
         }
 
-        // 1. Dispatch due scheduled messages when connected.
+        // 1. Dispatch due scheduled messages strictly on their owning account.
         if !self.settings.gb.scheduled_messages.is_empty() {
             ctx.request_repaint_after(Duration::from_secs(1));
-            if self.is_connected() {
-                let mut due = Vec::new();
-                self.settings.gb.scheduled_messages.retain(|item| {
-                    if item.send_at <= now {
-                        due.push(item.clone());
-                        false
-                    } else {
-                        true
-                    }
-                });
-                if !due.is_empty() {
-                    self.mark_settings_dirty();
-                    for item in due {
-                        self.backend.send(Command::SendText {
-                            chat: item.chat.clone(),
-                            text: item.text.clone(),
-                            quoting: None,
-                            mentions: Vec::new(),
-                            preview: None,
-                        });
-                        self.toast(format!(
-                            "Mensagem agendada enviada para {}",
-                            item.chat_label
-                        ));
-                    }
+            let account_count = self.accounts.len();
+            let find_owner = |owner: Option<&crate::model::AccountId>| -> Option<usize> {
+                match owner {
+                    Some(id) => self.accounts.iter().position(|a| &a.id == id),
+                    None if account_count == 1 => Some(0),
+                    None => None,
                 }
-            }
-        }
-
-        // 2. Fire due message reminders.
-        if !self.settings.gb.reminders.is_empty() {
-            ctx.request_repaint_after(Duration::from_secs(1));
-            let mut fired = Vec::new();
-            self.settings.gb.reminders.retain(|rem| {
-                if rem.remind_at <= now {
-                    fired.push(rem.clone());
+            };
+            let mut due = Vec::new();
+            let mut pruned = false;
+            self.settings.gb.scheduled_messages.retain(|item| {
+                if item.send_at > now {
+                    return true;
+                }
+                let Some(idx) = find_owner(item.account_id.as_ref()) else {
+                    pruned = true;
+                    return false;
+                };
+                if self.accounts[idx].link.is_connected() {
+                    due.push((idx, item.clone()));
                     false
                 } else {
                     true
                 }
             });
-            if !fired.is_empty() {
+            if pruned || !due.is_empty() {
                 self.mark_settings_dirty();
-                for rem in fired {
-                    if !self.settings.gb.dnd_mode
-                        && self.account().settings.notifications
-                        && !self.power.conditions().display_off
-                    {
-                        let hide_sender = self.settings.gb.notify_hide_sender
-                            || self.app_lock.is_locked()
-                            || !self.settings.notification_content;
-                        let hide_preview = self.settings.gb.notify_hide_preview
-                            || self.app_lock.is_locked()
-                            || !self.settings.notification_content;
-                        let title = if hide_sender {
-                            "WhatZap Desktop".to_owned()
-                        } else {
-                            format!("Lembrete: {}", rem.chat_label)
-                        };
-                        let body = if hide_preview {
-                            crate::i18n::pgettext(self.locale, "notification", "New message")
-                                .into_owned()
-                        } else {
-                            rem.preview.clone()
-                        };
-                        let picture = if hide_sender {
-                            None
-                        } else {
-                            self.avatar(&rem.chat)
-                                .or_else(|| self.cached_avatar(&rem.chat))
-                        };
-                        let waker = self.waker.clone();
-                        let account_id = self.account().id.clone();
-                        let sound = self.settings.mention_sound.clone();
-                        self.notifications.show(
-                            title,
-                            body,
-                            picture,
-                            sound,
-                            crate::notify::NotificationTarget::message(
-                                account_id,
-                                rem.chat.clone(),
-                                rem.message_id.clone(),
-                            ),
-                            std::sync::Arc::clone(&self.notification_opens),
-                            move || waker.wake(),
-                            false,
-                        );
-                    }
-                    self.gb.active_reminders.push(rem);
+            }
+            for (idx, item) in due {
+                self.accounts[idx].backend.send(Command::SendText {
+                    chat: item.chat.clone(),
+                    text: item.text.clone(),
+                    quoting: None,
+                    mentions: Vec::new(),
+                    preview: None,
+                });
+                if idx == self.active {
+                    self.toast(
+                        crate::i18n::gettext(self.locale, "Scheduled message sent to {chat}")
+                            .replace("{chat}", &item.chat_label),
+                    );
                 }
+            }
+        }
+
+        // 2. Fire due message reminders scoped to their owning account.
+        if !self.settings.gb.reminders.is_empty() {
+            ctx.request_repaint_after(Duration::from_secs(1));
+            let account_count = self.accounts.len();
+            let find_owner = |owner: Option<&crate::model::AccountId>| -> Option<usize> {
+                match owner {
+                    Some(id) => self.accounts.iter().position(|a| &a.id == id),
+                    None if account_count == 1 => Some(0),
+                    None => None,
+                }
+            };
+            let mut fired = Vec::new();
+            let mut pruned = false;
+            self.settings.gb.reminders.retain(|rem| {
+                if rem.remind_at > now {
+                    return true;
+                }
+                if let Some(idx) = find_owner(rem.account_id.as_ref()) {
+                    fired.push((idx, rem.clone()));
+                } else {
+                    pruned = true;
+                }
+                false
+            });
+            if pruned || !fired.is_empty() {
+                self.mark_settings_dirty();
+            }
+            for (idx, mut rem) in fired {
+                let owner_id = self.accounts[idx].id.clone();
+                rem.account_id = Some(owner_id.clone());
+                if !self.settings.gb.dnd_mode
+                    && self.accounts[idx].settings.notifications
+                    && !self.power.conditions().display_off
+                {
+                    let hide_sender = self.settings.gb.notify_hide_sender
+                        || self.app_lock.is_locked()
+                        || !self.settings.notification_content;
+                    let hide_preview = self.settings.gb.notify_hide_preview
+                        || self.app_lock.is_locked()
+                        || !self.settings.notification_content;
+                    let title = if hide_sender {
+                        "WhatZap Desktop".to_owned()
+                    } else {
+                        crate::i18n::gettext(self.locale, "Reminder: {chat}")
+                            .replace("{chat}", &rem.chat_label)
+                    };
+                    let body = if hide_preview {
+                        crate::i18n::pgettext(self.locale, "notification", "New message")
+                            .into_owned()
+                    } else {
+                        rem.preview.clone()
+                    };
+                    let picture = if hide_sender {
+                        None
+                    } else {
+                        self.accounts[idx].avatar(&rem.chat).or_else(|| {
+                            let path = self.accounts[idx].dirs.avatar_file(&rem.chat, false);
+                            path.metadata()
+                                .ok()
+                                .filter(|metadata| metadata.len() > 0)
+                                .map(|_| path)
+                        })
+                    };
+                    let waker = self.waker.clone();
+                    let sound = self.settings.mention_sound.clone();
+                    self.notifications.show(
+                        title,
+                        body,
+                        picture,
+                        sound,
+                        crate::notify::NotificationTarget::message(
+                            owner_id,
+                            rem.chat.clone(),
+                            rem.message_id.clone(),
+                        ),
+                        std::sync::Arc::clone(&self.notification_opens),
+                        move || waker.wake(),
+                        false,
+                    );
+                }
+                self.gb.active_reminders.push(rem);
             }
         }
     }
@@ -26338,7 +26369,50 @@ mod tests {
                 !Pending::is_view_once_photo_file(&path),
                 "{extension} should not be eligible"
             );
+            assert!(
+                !Pending::is_view_once_media_file(&path),
+                "{extension} should not be eligible for view-once media"
+            );
         }
+        for extension in ["mp4", "mov", "mkv", "webm", "m4v"] {
+            let path = PathBuf::from(format!("clip.{extension}"));
+            assert!(
+                Pending::is_view_once_video_file(&path),
+                "{extension} should be eligible as view-once video"
+            );
+            assert!(
+                Pending::is_view_once_media_file(&path),
+                "{extension} should be eligible as view-once media"
+            );
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(root.path()), Settings::default());
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let ctx = egui::Context::default();
+        let chat = "fixture@s.whatsapp.net";
+        app.link = LinkStatus::Connected;
+        app.open_chat(chat.into());
+        app.pending.push(Staged {
+            id: 1,
+            item: Pending::Document(PathBuf::from("clip.mp4")),
+            preview: None,
+        });
+        app.apply(Action::SetPendingViewOnce(true), &ctx);
+        assert!(app.pending_view_once);
+        assert!(matches!(app.pending[0].item, Pending::File(_)));
+        app.send_pending(app.account().id.clone(), chat.into(), String::new(), vec![]);
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                command,
+                Command::SendFiles {
+                    view_once: true,
+                    documents: false,
+                    ..
+                }
+            ))
+        );
     }
 
     /// Checks that an unsent recording remains scoped to its destination and retains its quote.
@@ -30241,6 +30315,7 @@ mod tests {
             mime: None,
             deleted_by_sender: false,
             viewed: false,
+            viewers: Vec::new(),
         };
         app.gb.upsert_status(make_status("st-hidden"));
         app.gb.upsert_status(make_status("st-visible"));
@@ -31725,6 +31800,7 @@ mod app_lock_tests {
                 mime: None,
                 deleted_by_sender: false,
                 viewed: false,
+                viewers: Vec::new(),
             }),
             true,
         );
@@ -31846,7 +31922,11 @@ mod app_lock_tests {
 
         // 1. Toggling media hidden sets all 3 flags and syncs SetGbConfig + SetGbMediaVisibility.
         app.apply(Action::GbToggleChatMediaHidden(chat.into()), &ctx);
-        let vis = app.settings.gb.media_visibility_for(chat);
+        let account_id = app.account().id.clone();
+        let vis = app
+            .settings
+            .gb
+            .media_visibility_for_account(&account_id, chat);
         assert!(vis.hide_in_chat);
         assert!(vis.skip_external_save);
         assert!(vis.skip_media_export);
@@ -31897,7 +31977,18 @@ mod app_lock_tests {
 
         // 4. Toggling media hidden OFF clears all 3 flags and removes chat from private_media_chats.
         app.apply(Action::GbToggleChatMediaHidden(chat.into()), &ctx);
-        assert!(app.settings.gb.media_visibility_for(chat).is_default());
+        assert!(
+            app.settings
+                .gb
+                .media_visibility_for_account(&account_id, chat)
+                .is_default()
+        );
+        assert!(
+            !app.settings
+                .gb
+                .chat_media_visibility
+                .contains_key(&crate::gb::GbSettings::account_chat_key(&account_id, chat))
+        );
         assert!(!app.settings.gb.chat_media_visibility.contains_key(chat));
         let drained: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
         assert!(drained.iter().any(|c| matches!(
@@ -31963,6 +32054,161 @@ mod app_lock_tests {
         assert!(
             matches!(legacy_cmd, Some(Command::Forward { .. })),
             "expected legacy Command::Forward, got {legacy_cmd:?}"
+        );
+    }
+
+    #[test]
+    fn issue9_multi_account_gb_state_and_timers_stay_isolated() {
+        let directory = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under(directory.path());
+        let mut app = App::headless(dirs.clone(), Settings::default()).0;
+        let (backend_a, mut cmds_a) = Backend::recording();
+        app.accounts[0].backend = backend_a;
+        app.accounts[0].link = LinkStatus::Connected;
+        let id_a = app.accounts[0].id.clone();
+
+        let id_b = AccountId::parse("2").unwrap();
+        let (mut account_b, _) = Account::detached(
+            &dirs,
+            id_b.clone(),
+            crate::settings::AccountSettings::default(),
+        )
+        .unwrap();
+        let (backend_b, mut cmds_b) = Backend::recording();
+        account_b.backend = backend_b;
+        account_b.link = LinkStatus::Connected;
+        app.accounts.push(account_b);
+
+        let ctx = egui::Context::default();
+        let shared_chat = "5511999990001@s.whatsapp.net";
+
+        // 1. Schedule a message and add a reminder on Account A.
+        app.chats
+            .push(Chat::new(shared_chat.into(), "Alice A".into()));
+        app.apply(
+            Action::GbAddScheduled {
+                chat: shared_chat.into(),
+                text: "Msg for A".into(),
+                delay_secs: 60,
+            },
+            &ctx,
+        );
+        app.apply(
+            Action::GbAddReminder {
+                chat: shared_chat.into(),
+                message_id: "m-a".into(),
+                preview: "Reminder for A".into(),
+                delay_secs: 60,
+            },
+            &ctx,
+        );
+        assert_eq!(
+            app.settings.gb.scheduled_messages[0].account_id.as_ref(),
+            Some(&id_a)
+        );
+        assert_eq!(
+            app.settings.gb.reminders[0].account_id.as_ref(),
+            Some(&id_a)
+        );
+
+        // Populate transient UI state on Account A, then switch to Account B.
+        app.unsent_voice = Some((shared_chat.into(), vec![0.1, 0.2]));
+        app.picture_edit = Some(crate::model::PictureEdit::new(
+            1,
+            crate::model::PictureSource::Pasted(std::sync::Arc::new(vec![0; 64])),
+            4,
+            4,
+        ));
+        app.sticker_preview = Some((
+            StickerPack {
+                name: "Pack".into(),
+                dir: directory.path().to_path_buf(),
+                stickers: Vec::new(),
+                local: true,
+            },
+            "pack-1".into(),
+        ));
+        app.gb.status_publish_busy = true;
+        app.toast("Account A toast");
+
+        app.switch_account(&id_b);
+        assert!(app.unsent_voice.is_none());
+        assert!(app.picture_edit.is_none());
+        assert!(app.sticker_preview.is_none());
+        assert!(app.toasts.is_empty());
+        assert!(!app.gb.status_publish_busy);
+
+        // 2. While Account A is disconnected, its due scheduled message waits (never falls back to B).
+        app.accounts[0].link = LinkStatus::Disconnected {
+            reason: "offline".into(),
+        };
+        app.settings.gb.scheduled_messages[0].send_at = crate::util::now() - 5;
+        app.gb.last_tick_sec = 0;
+        app.tick_gb(&ctx);
+        assert_eq!(app.settings.gb.scheduled_messages.len(), 1);
+        assert!(
+            !std::iter::from_fn(|| cmds_b.try_recv().ok())
+                .any(|c| matches!(c, Command::SendText { .. }))
+        );
+
+        // Reconnect Account A while Account B remains active: message dispatches to A, never B.
+        app.accounts[0].link = LinkStatus::Connected;
+        app.gb.last_tick_sec = 0;
+        app.tick_gb(&ctx);
+        assert!(app.settings.gb.scheduled_messages.is_empty());
+        assert!(
+            std::iter::from_fn(|| cmds_a.try_recv().ok()).any(|c| matches!(
+                c,
+                Command::SendText { chat, text, .. } if chat == shared_chat && text == "Msg for A"
+            ))
+        );
+        assert!(
+            !std::iter::from_fn(|| cmds_b.try_recv().ok())
+                .any(|c| matches!(c, Command::SendText { .. }))
+        );
+
+        // 3. Account A reminder fires with account_id == Some(id_a) and is excluded on Account B.
+        app.settings.gb.reminders[0].remind_at = crate::util::now() - 5;
+        app.gb.last_tick_sec = 0;
+        app.tick_gb(&ctx);
+        assert!(app.settings.gb.reminders.is_empty());
+        assert_eq!(app.gb.active_reminders.len(), 1);
+        assert_eq!(app.gb.active_reminders[0].account_id.as_ref(), Some(&id_a));
+        assert!(!crate::gb::belongs_to_account(
+            app.gb.active_reminders[0].account_id.as_ref(),
+            &id_b,
+            app.accounts.len()
+        ));
+        assert!(crate::gb::belongs_to_account(
+            app.gb.active_reminders[0].account_id.as_ref(),
+            &id_a,
+            app.accounts.len()
+        ));
+
+        // 4. Per-chat wallpaper & private media visibility on Account A do not leak to Account B.
+        app.switch_account(&id_a);
+        app.apply(
+            Action::GbSetChatWallpaper {
+                chat: shared_chat.into(),
+                color: Some(crate::settings::WallpaperColor::Beige),
+                image: None,
+            },
+            &ctx,
+        );
+        app.apply(Action::GbToggleChatMediaHidden(shared_chat.into()), &ctx);
+        assert!(app.settings.gb.chat_wallpaper(&id_a, shared_chat).is_some());
+        assert!(app.settings.gb.chat_wallpaper(&id_b, shared_chat).is_none());
+        assert!(
+            app.settings
+                .gb
+                .media_visibility_for_account(&id_a, shared_chat)
+                .hide_in_chat
+        );
+        assert!(
+            !app.settings
+                .gb
+                .media_visibility_for_account(&id_b, shared_chat)
+                .hide_in_chat
         );
     }
 }

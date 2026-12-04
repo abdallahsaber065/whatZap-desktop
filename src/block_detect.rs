@@ -128,40 +128,35 @@ pub struct BlockCheckReport {
 }
 
 impl BlockCheckReport {
-    /// Pill label shown next to the contact's name in the chat header and info panel.
+    /// Observational header shown inside the Contact Info signals card.
     pub fn tag_label(&self, locale: Locale) -> Option<Cow<'static, str>> {
         match self.likelihood {
             BlockLikelihood::None => None,
-            BlockLikelihood::Possible => Some(gettext(locale, "Possibly blocked")),
-            BlockLikelihood::Likely => Some(gettext(locale, "Likely blocked you")),
-            BlockLikelihood::Confirmed => Some(gettext(locale, "Blocked you")),
+            BlockLikelihood::Possible => Some(gettext(locale, "Some signals observed (not proof)")),
+            BlockLikelihood::Likely => {
+                Some(gettext(locale, "Multiple signals observed (not proof)"))
+            }
+            BlockLikelihood::Confirmed => {
+                Some(gettext(locale, "Strong signals observed (not proof)"))
+            }
         }
     }
 
-    /// Shorter badge label for compact rows like the chat list.
-    pub fn compact_tag_label(&self, locale: Locale) -> Option<Cow<'static, str>> {
-        match self.likelihood {
-            BlockLikelihood::None | BlockLikelihood::Possible => None,
-            BlockLikelihood::Likely => Some(gettext(locale, "Likely blocked")),
-            BlockLikelihood::Confirmed => Some(gettext(locale, "Blocked you")),
-        }
-    }
-
-    /// Disclaimer sentence shown in the Contact Info panel and hover tooltips.
+    /// Disclaimer sentence shown in the Contact Info panel explaining privacy alternatives.
     pub fn disclaimer(&self, locale: Locale) -> Option<Cow<'static, str>> {
         match self.likelihood {
             BlockLikelihood::None => None,
             BlockLikelihood::Possible => Some(gettext(
                 locale,
-                "This contact restricted access to their profile info. This can happen if they blocked you or changed privacy settings.",
+                "WhatsApp does not confirm blocks. Hidden photo or About can simply be privacy settings (for example, \"My contacts\" or \"Nobody\").",
             )),
             BlockLikelihood::Likely => Some(gettext(
                 locale,
-                "Strong signs this contact blocked you: profile access is denied and your messages are not being delivered.",
+                "WhatsApp does not confirm blocks. These signals can point to a block, or simply strict privacy settings combined with an offline phone or changed number.",
             )),
             BlockLikelihood::Confirmed => Some(gettext(
                 locale,
-                "This contact has blocked you. WhatsApp denied profile access and your direct messages are not being delivered.",
+                "WhatsApp does not confirm blocks. Even with multiple signals combined, privacy settings, an offline device, or a number change can look similar.",
             )),
         }
     }
@@ -238,26 +233,27 @@ impl BlockCheckReport {
         out
     }
 
-    /// Short toast summary after the user clicks "Check if blocked".
+    /// Short toast summary after the user clicks "Check privacy & delivery signals".
     pub fn manual_toast(&self, locale: Locale, name: &str) -> String {
         match self.likelihood {
             BlockLikelihood::Confirmed => {
-                gettext(locale, "{name} blocked you (strong protocol evidence)")
+                gettext(locale, "Strong signals observed for {name} (not proof)")
                     .replace("{name}", name)
             }
             BlockLikelihood::Likely => {
-                gettext(locale, "{name} likely blocked you").replace("{name}", name)
+                gettext(locale, "Multiple signals observed for {name} (not proof)")
+                    .replace("{name}", name)
             }
             BlockLikelihood::Possible => gettext(
                 locale,
-                "Possible block by {name} (could also be strict privacy)",
+                "Some signals observed for {name} (could be privacy settings)",
             )
             .replace("{name}", name),
             BlockLikelihood::None => {
                 if self.picture == PictureAccess::NotFound && self.stuck_sent_count == 0 {
                     gettext(
                         locale,
-                        "No sign of block by {name} (contact just has no profile photo)",
+                        "No block signals for {name} (contact has no profile photo)",
                     )
                     .replace("{name}", name)
                 } else if self.stuck_sent_count > 0
@@ -267,11 +263,11 @@ impl BlockCheckReport {
                 {
                     gettext(
                         locale,
-                        "No sign of block by {name} (likely offline / no internet)",
+                        "No block signals for {name} (contact may be offline)",
                     )
                     .replace("{name}", name)
                 } else {
-                    gettext(locale, "No sign that {name} blocked you").replace("{name}", name)
+                    gettext(locale, "No block signals observed for {name}").replace("{name}", name)
                 }
             }
         }
@@ -585,5 +581,22 @@ mod tests {
         };
         let report = evaluate(&s, NOW);
         assert_eq!(report.likelihood, BlockLikelihood::None);
+    }
+
+    #[test]
+    fn observational_labels_and_disclaimers_avoid_accusations() {
+        let mut s = base();
+        s.picture = PictureAccess::NotAuthorized;
+        s.status = StatusAccess::NotAuthorized;
+        s.archive.stuck_sent_count = 1;
+        s.archive.oldest_stuck_sent_ts = Some(NOW - 300);
+        let report = evaluate(&s, NOW);
+        let label = report.tag_label(Locale::English).unwrap();
+        assert!(label.contains("not proof"), "got {label}");
+        assert!(!label.contains("Likely blocked"));
+        let disclaimer = report.disclaimer(Locale::English).unwrap();
+        assert!(disclaimer.contains("privacy"));
+        let toast = report.manual_toast(Locale::English, "Alice");
+        assert!(toast.contains("not proof"), "got {toast}");
     }
 }

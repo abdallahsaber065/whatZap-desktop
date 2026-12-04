@@ -1640,6 +1640,7 @@ mod giphy_tests {
         let mut settings = Settings::default();
         settings.gb.scheduled_messages.push(crate::gb::ScheduledMessage {
             id: 1,
+            account_id: None,
             chat: "15551234567@s.whatsapp.net".into(),
             chat_label: "Alice".into(),
             text: "super-secret-scheduled-body".into(),
@@ -1647,6 +1648,7 @@ mod giphy_tests {
         });
         settings.gb.reminders.push(crate::gb::MessageReminder {
             id: 2,
+            account_id: None,
             chat: "15551234567@s.whatsapp.net".into(),
             chat_label: "Alice".into(),
             message_id: "m1".into(),

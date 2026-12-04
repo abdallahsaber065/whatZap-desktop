@@ -20,6 +20,9 @@ const HD_JPEG_QUALITY: u8 = 95;
 const THUMBNAIL_MAX_EDGE: u32 = 320;
 const THUMBNAIL_JPEG_QUALITY: u8 = 72;
 const MIN_TRAILING_CLIP_SECS: f64 = 0.4;
+const DIRECT_VIDEO_HD_MAX_BYTES: u64 = 32 * 1024 * 1024;
+const DIRECT_VIDEO_SD_MAX_BYTES: u64 = 16 * 1024 * 1024;
+const FFMPEG_SEGMENT_TIMEOUT_SECS: u64 = 180;
 
 /// Encoding and segmentation options for publishing WhatsApp Status media.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,6 +230,71 @@ fn collect_segment_files(work_dir: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(paths)
 }
 
+fn mp4_h264_duration_secs(path: &Path) -> Option<f64> {
+    let file = std::fs::File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    if size == 0 {
+        return None;
+    }
+    let mp4 = mp4::Mp4Reader::read_header(std::io::BufReader::new(file), size).ok()?;
+    let has_h264 = mp4
+        .tracks()
+        .values()
+        .any(|track| track.media_type().ok() == Some(mp4::MediaType::H264));
+    has_h264.then(|| mp4.duration().as_secs_f64())
+}
+
+fn try_prepare_direct_mp4_segment(
+    source: &Path,
+    file_len: u64,
+    hd: bool,
+    segment_secs: u32,
+    work_dir: &Path,
+) -> Result<Option<PreparedStatusVideoClip>, String> {
+    let max_bytes = if hd {
+        DIRECT_VIDEO_HD_MAX_BYTES
+    } else {
+        DIRECT_VIDEO_SD_MAX_BYTES
+    };
+    if file_len > max_bytes {
+        return Ok(None);
+    }
+    let Some(ext) = source.extension().and_then(|e| e.to_str()) else {
+        return Ok(None);
+    };
+    if !matches!(ext.to_ascii_lowercase().as_str(), "mp4" | "m4v") {
+        return Ok(None);
+    }
+    let Some(duration) = mp4_h264_duration_secs(source) else {
+        return Ok(None);
+    };
+    if duration <= 0.0 || duration > segment_secs as f64 + 0.5 {
+        return Ok(None);
+    }
+    let Some(poster) = crate::animation::poster_file(source) else {
+        return Ok(None);
+    };
+    let part_path = work_dir.join("part_000.mp4");
+    std::fs::copy(source, &part_path)
+        .map_err(|error| format!("Could not stage status MP4 clip: {error}"))?;
+    let thumbnail = match poster.picture {
+        Some(rgb) => build_thumbnail_jpeg(&image::DynamicImage::ImageRgb8(rgb))?,
+        None => Vec::new(),
+    };
+    let seconds = if poster.seconds > 0 {
+        poster.seconds
+    } else {
+        duration.round().max(1.0) as u32
+    };
+    Ok(Some(PreparedStatusVideoClip {
+        path: part_path,
+        thumbnail,
+        width: poster.width,
+        height: poster.height,
+        seconds,
+    }))
+}
+
 fn prepare_status_video_segments_with_secs(
     source: &Path,
     hd: bool,
@@ -239,17 +307,24 @@ fn prepare_status_video_segments_with_secs(
         return Err("Source status video is missing or empty.".to_owned());
     }
 
-    crate::ffmpeg::ensure_available()?;
     std::fs::create_dir_all(work_dir)
         .map_err(|error| format!("Could not create status work directory: {error}"))?;
     clear_stale_segments(work_dir);
+
+    let seg = segment_secs.max(1);
+    if let Some(direct_clip) =
+        try_prepare_direct_mp4_segment(source, meta.len(), hd, seg, work_dir)?
+    {
+        return Ok(vec![direct_clip]);
+    }
+
+    crate::ffmpeg::ensure_available()?;
 
     let probe = crate::animation::probe_video_ffmpeg(source);
     if probe.is_none() && crate::animation::poster_file(source).is_none() {
         return Err("Could not read video metadata from source file.".to_owned());
     }
 
-    let seg = segment_secs.max(1);
     let (scale_vf, crf, maxrate, bufsize, audio_bitrate) = if hd {
         (
             "scale='if(gt(iw,ih),min(1920,iw),min(1080,iw))':'if(gt(iw,ih),min(1080,ih),min(1920,ih))':force_original_aspect_ratio=decrease:force_divisible_by=2",
@@ -285,7 +360,7 @@ fn prepare_status_video_segments_with_secs(
             "-pix_fmt",
             "yuv420p",
             "-preset",
-            "fast",
+            "veryfast",
             "-crf",
             crf,
             "-maxrate",
@@ -316,13 +391,47 @@ fn prepare_status_video_segments_with_secs(
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
 
-    let output = cmd
-        .output()
+    let mut child = cmd
+        .spawn()
         .map_err(|error| format!("Failed to start FFmpeg for status video splitting: {error}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    let mut stderr_pipe = child.stderr.take();
+    let stderr_reader = std::thread::spawn(move || {
+        use std::io::Read;
+        let mut buf = Vec::new();
+        if let Some(pipe) = stderr_pipe.as_mut() {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_secs(FFMPEG_SEGMENT_TIMEOUT_SECS);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stderr_reader.join();
+                    return Err(format!(
+                        "FFmpeg status video encoding timed out after {FFMPEG_SEGMENT_TIMEOUT_SECS}s."
+                    ));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stderr_reader.join();
+                return Err(format!("Failed while waiting for FFmpeg: {error}"));
+            }
+        }
+    };
+    let stderr_bytes = stderr_reader.join().unwrap_or_default();
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr_bytes).trim().to_owned();
         return Err(if stderr.is_empty() {
-            format!("FFmpeg status video splitting failed with status {}", output.status)
+            format!("FFmpeg status video splitting failed with status {status}")
         } else {
             format!("FFmpeg status video splitting failed: {stderr}")
         });
@@ -589,5 +698,29 @@ mod tests {
             .expect("public API splits 16s clip");
             assert_eq!(public_clips.len(), 2, "16s video clamped to 15s produces 2 clips");
         }
+    }
+
+    #[test]
+    fn short_h264_mp4_uses_direct_fast_path_without_ffmpeg_reencode() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/video/sample.mp4");
+        assert!(fixture.is_file(), "sample.mp4 fixture must exist");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let clips = prepare_status_video_segments(
+            &fixture,
+            StatusMediaOptions {
+                hd: true,
+                segment_secs: 30,
+            },
+            dir.path(),
+        )
+        .expect("short H.264 MP4 prepares cleanly");
+        assert_eq!(clips.len(), 1);
+        assert!(clips[0].path.is_file());
+        assert_eq!(
+            std::fs::metadata(&clips[0].path).unwrap().len(),
+            std::fs::metadata(&fixture).unwrap().len(),
+            "direct fast path should copy the short H.264 MP4 without re-encoding"
+        );
+        assert!(clips[0].seconds >= 1);
     }
 }

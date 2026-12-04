@@ -26,7 +26,7 @@ const MAX_SIDE: u32 = 720;
 /// Longest side of a frame while the video covers the window.
 const EXPANDED_SIDE: u32 = 1920;
 /// Frames decoded ahead of the clock.
-const AHEAD: usize = 8;
+const AHEAD: usize = 12;
 /// Sentinel value in shared playback clock meaning "do not skip late frames"
 /// (paused, loading, or frame-by-frame capture).
 const CLOCK_PAUSED: u64 = u64::MAX;
@@ -1446,6 +1446,146 @@ fn fitted(width: u32, height: u32, max_side: u32) -> (u32, u32) {
     )
 }
 
+/// Returns true for high-frame-rate HD (e.g. 1080p60) or >1080p videos that
+/// exceed single-threaded OpenH264 real-time decoding budget and benefit from
+/// multi-threaded / hardware-accelerated FFmpeg streaming.
+fn should_use_ffmpeg_stream(width: u32, height: u32, fps: f64) -> bool {
+    let longest = width.max(height);
+    (longest >= 1280 && fps > 35.0) || longest > 1920
+}
+
+const FFMPEG_STREAM_FPS: f64 = 30.0;
+
+fn run_ffmpeg_raw_stream(
+    path: &Path,
+    from: Duration,
+    out_w: u32,
+    out_h: u32,
+    hwaccel: bool,
+    clock_ms: &AtomicU64,
+    frames: &SyncSender<Delivery>,
+    waker: &Waker,
+) -> Result<usize, String> {
+    use std::io::Read;
+    use std::process::Stdio;
+
+    struct KillOnDrop(Option<std::process::Child>);
+    impl Drop for KillOnDrop {
+        fn drop(&mut self) {
+            if let Some(mut child) = self.0.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+
+    let mut cmd = crate::ffmpeg::command();
+    cmd.args(["-hide_banner", "-loglevel", "error"]);
+    if hwaccel {
+        cmd.args(["-hwaccel", "auto"]);
+    }
+    cmd.args(["-threads", "0"]);
+    if !from.is_zero() {
+        cmd.args(["-ss", &format!("{:.3}", from.as_secs_f64())]);
+    }
+    let vf = format!(
+        "fps={:.0},scale={out_w}:{out_h}:flags=fast_bilinear",
+        FFMPEG_STREAM_FPS
+    );
+    cmd.arg("-i")
+        .arg(path)
+        .args([
+            "-an", "-sn", "-dn", "-vf", &vf, "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|error| format!("Could not start FFmpeg stream decoder: {error}"))?;
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "FFmpeg stream decoder had no stdout".to_owned())?;
+    let mut guard = KillOnDrop(Some(child));
+
+    let frame_bytes = (out_w as usize)
+        .checked_mul(out_h as usize)
+        .and_then(|px| px.checked_mul(4))
+        .ok_or_else(|| "Video frame dimensions overflow".to_owned())?;
+    let mut buf = vec![0u8; frame_bytes];
+    let frame_step = Duration::from_secs_f64(1.0 / FFMPEG_STREAM_FPS);
+    let mut index: u64 = 0;
+    let mut sent_count: usize = 0;
+    let mut last_sent = Instant::now();
+
+    loop {
+        let mut filled = 0;
+        while filled < frame_bytes {
+            match stdout.read(&mut buf[filled..]) {
+                Ok(0) => break,
+                Ok(n) => filled += n,
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(err) => return Err(format!("FFmpeg stream read error: {err}")),
+            }
+        }
+        if filled < frame_bytes {
+            break;
+        }
+        let at = from + frame_step.mul_f64(index as f64);
+        index = index.saturating_add(1);
+
+        if sent_count > 0 && last_sent.elapsed() < Duration::from_millis(250) {
+            let now_ms = clock_ms.load(Ordering::Relaxed);
+            if now_ms != CLOCK_PAUSED
+                && (at.as_millis() as u64).saturating_add(LATE_SKIP_MS) < now_ms
+            {
+                continue;
+            }
+        }
+
+        let image = ColorImage::from_rgba_unmultiplied([out_w as usize, out_h as usize], &buf);
+        if frames.send(Delivery::Frame(at, image)).is_err() {
+            // Receiver disconnected cleanly; stop FFmpeg immediately.
+            drop(guard);
+            return Ok(sent_count.max(1));
+        }
+        sent_count = sent_count.saturating_add(1);
+        last_sent = Instant::now();
+        waker.wake();
+    }
+
+    if let Some(mut child) = guard.0.take() {
+        let _ = child.wait();
+    }
+    Ok(sent_count)
+}
+
+fn decode_via_ffmpeg(
+    path: &Path,
+    from: Duration,
+    out_w: u32,
+    out_h: u32,
+    clock_ms: &AtomicU64,
+    frames: &SyncSender<Delivery>,
+    waker: &Waker,
+) -> bool {
+    if out_w == 0 || out_h == 0 || !crate::ffmpeg::available() {
+        return false;
+    }
+    if matches!(
+        run_ffmpeg_raw_stream(path, from, out_w, out_h, true, clock_ms, frames, waker),
+        Ok(n) if n > 0
+    ) {
+        return true;
+    }
+    matches!(
+        run_ffmpeg_raw_stream(path, from, out_w, out_h, false, clock_ms, frames, waker),
+        Ok(n) if n > 0
+    )
+}
+
 /// Decodes `path` from `from` and sends its frames until they run out or
 /// the receiver goes away. Errors name why the file cannot play here.
 fn decode(
@@ -1460,7 +1600,8 @@ fn decode(
     let size = file.metadata().map_err(|error| error.to_string())?.len();
     let mut mp4 = mp4::Mp4Reader::read_header(std::io::BufReader::new(file), size)
         .map_err(|error| format!("not a readable MP4: {error}"))?;
-    let (track_id, count, timeline, sps, pps, turns) = {
+    let duration = mp4.duration();
+    let (track_id, count, track_w, track_h, timeline, sps, pps, turns) = {
         let track = mp4
             .tracks()
             .values()
@@ -1472,6 +1613,8 @@ fn decode(
         (
             track.track_id(),
             track.sample_count(),
+            u32::from(track.width()),
+            u32::from(track.height()),
             Timeline::of(track),
             track
                 .sequence_parameter_set()
@@ -1487,10 +1630,26 @@ fn decode(
             },
         )
     };
-    if frames.send(Delivery::Length(mp4.duration())).is_err() {
+    if frames.send(Delivery::Length(duration)).is_err() {
         return Ok(());
     }
     waker.wake();
+    let source_fps = if duration.as_secs_f64() > 0.05 {
+        f64::from(count) / duration.as_secs_f64()
+    } else {
+        0.0
+    };
+    if should_use_ffmpeg_stream(track_w, track_h, source_fps) {
+        let (disp_w, disp_h) = if turns % 2 == 1 {
+            (track_h, track_w)
+        } else {
+            (track_w, track_h)
+        };
+        let (out_w, out_h) = fitted(disp_w, disp_h, side);
+        if decode_via_ffmpeg(path, from, out_w, out_h, clock_ms, frames, waker) {
+            return Ok(());
+        }
+    }
     let mut parameters = Vec::new();
     crate::animation::push_annex_b(&mut parameters, &sps);
     crate::animation::push_annex_b(&mut parameters, &pps);
@@ -1516,12 +1675,19 @@ fn decode(
         held: None,
         shown_any: false,
         last_sent: Instant::now(),
+        last_shown_at: None,
+        min_frame_gap: if source_fps > 35.0 {
+            Duration::from_millis(30)
+        } else {
+            Duration::ZERO
+        },
         clock_ms,
         frames,
         waker,
     };
     let mut decoded_count: u32 = 0;
     let mut error_count: u32 = 0;
+    let mut annex_b = Vec::new();
     let mut sample_id = timeline.first_sample(from);
     while sample_id <= count {
         // Real-time catch-up for heavy Full HD (1080p30/60) videos: if decode
@@ -1536,7 +1702,7 @@ fn decode(
                     .get(sample_id.saturating_sub(1) as usize)
                     .map(|&ticks| timeline.time(ticks as i64).as_millis() as u64)
                     .unwrap_or(0);
-                if dts_ms.saturating_add(450) < now_ms {
+                if dts_ms.saturating_add(900) < now_ms {
                     let target_ticks = timeline.ticks(Duration::from_millis(now_ms));
                     if let Some(next_kf) = timeline
                         .sync
@@ -1574,7 +1740,7 @@ fn decode(
                 }
             }
         }
-        let mut annex_b = Vec::with_capacity(sample.bytes.len() + 16);
+        annex_b.clear();
         crate::animation::avcc_to_annex_b(&mut annex_b, &sample.bytes);
         match decoder.decode(&annex_b) {
             Ok(Some(yuv)) => {
@@ -1666,6 +1832,10 @@ struct Output<'a> {
     /// Wall time when the last frame was delivered to the UI (guards against
     /// skipping every frame indefinitely on very slow CPUs).
     last_sent: Instant,
+    /// Media timestamp of the last delivered frame (for pacing >35fps sources).
+    last_shown_at: Option<Duration>,
+    /// Minimum media gap between converted frames (`0` for <=35fps sources).
+    min_frame_gap: Duration,
     /// Live playback clock in ms (`CLOCK_PAUSED` disables late-frame skipping).
     clock_ms: &'a AtomicU64,
     frames: &'a SyncSender<Delivery>,
@@ -1690,6 +1860,13 @@ impl Output<'_> {
             }
             self.shown_any = true;
             self.last_sent = Instant::now();
+            self.last_shown_at = Some(self.from);
+        }
+        if !self.min_frame_gap.is_zero()
+            && let Some(prev) = self.last_shown_at
+            && at.saturating_sub(prev) < self.min_frame_gap
+        {
+            return true;
         }
         // Skip expensive Full HD YUV->RGBA conversion for frames that are
         // already behind the live playback clock so video stays synced with
@@ -1709,6 +1886,7 @@ impl Output<'_> {
         if sent {
             self.shown_any = true;
             self.last_sent = Instant::now();
+            self.last_shown_at = Some(at);
         }
         self.waker.wake();
         sent
@@ -2567,5 +2745,15 @@ mod tests {
             (missing - 1.0).abs() < 0.05,
             "a second in left {missing} s less"
         );
+    }
+
+    #[test]
+    fn ffmpeg_stream_selector_targets_high_fps_hd_and_4k_only() {
+        assert!(should_use_ffmpeg_stream(1920, 1080, 59.94));
+        assert!(should_use_ffmpeg_stream(1280, 720, 60.0));
+        assert!(should_use_ffmpeg_stream(3840, 2160, 24.0));
+        assert!(!should_use_ffmpeg_stream(1920, 1080, 30.0));
+        assert!(!should_use_ffmpeg_stream(640, 360, 60.0));
+        assert!(!should_use_ffmpeg_stream(320, 240, 30.0));
     }
 }

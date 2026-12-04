@@ -13751,7 +13751,7 @@ mod tests {
     #[test]
     fn view_once_toggle_is_hidden_for_documents_batches_and_edits() {
         use crate::ui::focus::{Stop, control};
-        for kind in ["document", "batch", "video", "edit"] {
+        for kind in ["document", "batch", "pdf", "edit"] {
             let mut app = app();
             apply_flags(&mut app, Some("view-once-off"));
             let path = match &app.pending[0].item {
@@ -13760,8 +13760,8 @@ mod tests {
             };
             match kind {
                 "document" => app.pending[0].item = crate::app::Pending::Document(path),
-                "video" => {
-                    app.pending[0].item = crate::app::Pending::File("/fixture/clip.mp4".into())
+                "pdf" => {
+                    app.pending[0].item = crate::app::Pending::File("/fixture/report.pdf".into())
                 }
                 "batch" => {
                     app.stage(crate::app::Pending::File(path));
@@ -13774,6 +13774,14 @@ mod tests {
             render(&mut app, &ctx);
             assert!(control(&ctx, Stop::ViewOnce).is_none(), "{kind}");
         }
+        // Single video files now support view-once.
+        let mut video_app = app();
+        apply_flags(&mut video_app, Some("view-once-off"));
+        video_app.pending[0].item = crate::app::Pending::File("/fixture/clip.mp4".into());
+        let video_ctx = egui::Context::default();
+        video_app.attach(&video_ctx);
+        render(&mut video_app, &video_ctx);
+        assert!(control(&video_ctx, Stop::ViewOnce).is_some(), "video");
     }
 
     /// New contact with a blank name messages a formatted number without

@@ -628,7 +628,6 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
         } else {
             widgets::selectable_rich_text(ui, name, theme::bold(19.0), palette.text);
         }
-        let _ = super::blocking::status_pill(app, ui, id);
         if let Some(phone) = &shown.phone {
             let formatted = crate::util::phone(phone);
             let copy_tip = crate::i18n::gettext(app.locale, "Copy number");
@@ -1154,7 +1153,11 @@ fn gb_chat_controls(app: &mut App, ui: &mut egui::Ui, shown: &Shown) {
     let locale = app.locale;
     let id = shown.id.as_str();
     let has_custom_privacy = !app.settings.gb.chat_privacy_for(id).is_default();
-    let media_hidden = app.settings.gb.media_visibility_for(id).hide_in_chat;
+    let media_hidden = app
+        .settings
+        .gb
+        .media_visibility_for_account(&app.account().id, id)
+        .hide_in_chat;
     let dl_policy = app.settings.gb.download_rules.policy_for(id);
     let call_block = app.settings.gb.blocked_callers.get(id).copied();
 
@@ -2297,7 +2300,12 @@ fn media_row(app: &mut App, ui: &mut egui::Ui, chat: &str, overlay: bool) {
     if let Some(media) = shown
         && !media.media.is_empty()
     {
-        if app.settings.gb.media_visibility_for(chat).hide_in_chat {
+        if app
+            .settings
+            .gb
+            .media_visibility_for_account(&app.account().id, chat)
+            .hide_in_chat
+        {
             ui.horizontal(|ui| {
                 theme::icon(ui, Icon::EyeOff, 13.0, palette.accent);
                 theme::text(
@@ -2534,7 +2542,7 @@ fn media_cell(
     let hidden_masked = app
         .settings
         .gb
-        .media_visibility_for(&message.chat)
+        .media_visibility_for_account(&app.account().id, &message.chat)
         .hide_in_chat
         && !app
             .gb

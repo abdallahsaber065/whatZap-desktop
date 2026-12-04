@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{ChatId, GroupJoinRequest, Message};
+use crate::model::{AccountId, ChatId, GroupJoinRequest, Message};
 use crate::settings::WallpaperColor;
 
 /// Quick reply template expanded from `/shortcut` in the composer.
@@ -16,10 +16,26 @@ pub struct QuickReply {
     pub text: String,
 }
 
+/// Returns whether an account-scoped item (`ScheduledMessage` or `MessageReminder`)
+/// belongs to `active`. Legacy entries without an owner (`None`) only match
+/// single-account setups so multi-account switches never leak data.
+pub fn belongs_to_account(
+    owner: Option<&AccountId>,
+    active: &AccountId,
+    account_count: usize,
+) -> bool {
+    match owner {
+        Some(id) => id == active,
+        None => account_count <= 1,
+    }
+}
+
 /// Scheduled message waiting to be sent when `send_at` (Unix seconds) arrives.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScheduledMessage {
     pub id: u64,
+    #[serde(default)]
+    pub account_id: Option<AccountId>,
     pub chat: ChatId,
     pub chat_label: String,
     pub text: String,
@@ -44,6 +60,8 @@ pub struct AutoReplyRule {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessageReminder {
     pub id: u64,
+    #[serde(default)]
+    pub account_id: Option<AccountId>,
     pub chat: ChatId,
     pub chat_label: String,
     pub message_id: String,
@@ -94,6 +112,14 @@ pub enum StatusKind {
     Video,
 }
 
+/// One contact who viewed an outgoing WhatsApp Status update (`status@broadcast`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatusViewer {
+    pub id: String,
+    pub name: Option<String>,
+    pub viewed_at: i64,
+}
+
 /// Captured WhatsApp Status update stored locally for anonymous viewing,
 /// anti-delete preservation, and one-click saving.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,6 +136,8 @@ pub struct StatusEntry {
     pub deleted_by_sender: bool,
     #[serde(default)]
     pub viewed: bool,
+    #[serde(default)]
+    pub viewers: Vec<StatusViewer>,
 }
 
 /// Companion pairing identity used when View-Once compatibility mode is enabled.
@@ -1152,21 +1180,154 @@ impl GbSettings {
         self.status_video_segment_secs.clamp(15, 60)
     }
 
-    /// Returns media visibility rules for `chat` (defaulting to all false).
-    pub fn media_visibility_for(&self, chat: &str) -> ChatMediaVisibility {
+    /// Account-namespaced key (`"<account_id>::<chat>"`) for per-account chat maps.
+    pub fn account_chat_key(account: &AccountId, chat: &str) -> String {
+        format!("{}::{chat}", account.as_str())
+    }
+
+    fn extract_account_chat<'a>(account: &AccountId, key: &'a str) -> Option<&'a str> {
+        let prefix = format!("{}::", account.as_str());
+        if let Some(chat) = key.strip_prefix(&prefix) {
+            Some(chat)
+        } else if account.as_str() == "1" && !key.contains("::") {
+            Some(key)
+        } else {
+            None
+        }
+    }
+
+    /// Returns per-chat wallpaper override scoped to `account`.
+    /// Falls back to legacy unprefixed entries only for account `"1"`.
+    pub fn chat_wallpaper(&self, account: &AccountId, chat: &str) -> Option<&ChatWallpaper> {
+        let key = Self::account_chat_key(account, chat);
+        self.chat_wallpapers.get(&key).or_else(|| {
+            (account.as_str() == "1")
+                .then(|| self.chat_wallpapers.get(chat))
+                .flatten()
+        })
+    }
+
+    /// Sets or updates per-chat wallpaper override scoped to `account`.
+    pub fn set_chat_wallpaper(&mut self, account: &AccountId, chat: &str, wp: ChatWallpaper) {
+        let key = Self::account_chat_key(account, chat);
+        self.chat_wallpapers.insert(key, wp);
+        if account.as_str() == "1" {
+            self.chat_wallpapers.remove(chat);
+        }
+    }
+
+    /// Updates only the image path of a per-chat wallpaper override scoped to `account`.
+    pub fn set_chat_wallpaper_image(&mut self, account: &AccountId, chat: &str, image: PathBuf) {
+        let existing_color = self.chat_wallpaper(account, chat).and_then(|wp| wp.color);
+        self.set_chat_wallpaper(
+            account,
+            chat,
+            ChatWallpaper {
+                color: existing_color,
+                image: Some(image),
+            },
+        );
+    }
+
+    /// Removes per-chat wallpaper override scoped to `account`.
+    pub fn remove_chat_wallpaper(&mut self, account: &AccountId, chat: &str) {
+        let key = Self::account_chat_key(account, chat);
+        self.chat_wallpapers.remove(&key);
+        if account.as_str() == "1" {
+            self.chat_wallpapers.remove(chat);
+        }
+    }
+
+    /// Number of chats with custom wallpaper overrides for `account`.
+    pub fn chat_wallpapers_count_for_account(&self, account: &AccountId) -> usize {
+        let mut seen = HashSet::new();
+        for key in self.chat_wallpapers.keys() {
+            if let Some(chat) = Self::extract_account_chat(account, key) {
+                seen.insert(chat);
+            }
+        }
+        seen.len()
+    }
+
+    /// Returns media visibility rules for `chat` scoped to `account`.
+    /// Falls back to legacy unprefixed entries only for account `"1"`.
+    pub fn media_visibility_for_account(
+        &self,
+        account: &AccountId,
+        chat: &str,
+    ) -> ChatMediaVisibility {
+        let key = Self::account_chat_key(account, chat);
         self.chat_media_visibility
-            .get(chat)
+            .get(&key)
+            .or_else(|| {
+                (account.as_str() == "1")
+                    .then(|| self.chat_media_visibility.get(chat))
+                    .flatten()
+            })
             .copied()
             .unwrap_or_default()
     }
 
-    /// Set of chats whose downloaded files must remain in the private app cache.
-    pub fn private_media_chats(&self) -> HashSet<ChatId> {
-        self.chat_media_visibility
-            .iter()
+    /// Updates media visibility rules for `chat` scoped to `account`.
+    pub fn set_media_visibility_for_account(
+        &mut self,
+        account: &AccountId,
+        chat: &str,
+        vis: ChatMediaVisibility,
+    ) {
+        let key = Self::account_chat_key(account, chat);
+        if vis.is_default() {
+            self.chat_media_visibility.remove(&key);
+        } else {
+            self.chat_media_visibility.insert(key, vis);
+        }
+        if account.as_str() == "1" {
+            self.chat_media_visibility.remove(chat);
+        }
+    }
+
+    /// Set of chats whose downloaded files must remain in the private app cache for `account`.
+    pub fn private_media_chats_for_account(&self, account: &AccountId) -> HashSet<ChatId> {
+        let mut by_chat: HashMap<&str, ChatMediaVisibility> = HashMap::new();
+        for (key, vis) in &self.chat_media_visibility {
+            if let Some(chat) = Self::extract_account_chat(account, key) {
+                if key.contains("::") {
+                    by_chat.insert(chat, *vis);
+                } else {
+                    by_chat.entry(chat).or_insert(*vis);
+                }
+            }
+        }
+        by_chat
+            .into_iter()
             .filter(|(_, vis)| vis.skip_external_save)
-            .map(|(chat, _)| chat.clone())
+            .map(|(chat, _)| chat.to_owned())
             .collect()
+    }
+
+    /// Number of chats with non-default media visibility rules for `account`.
+    pub fn media_visibility_count_for_account(&self, account: &AccountId) -> usize {
+        let mut by_chat: HashMap<&str, ChatMediaVisibility> = HashMap::new();
+        for (key, vis) in &self.chat_media_visibility {
+            if let Some(chat) = Self::extract_account_chat(account, key) {
+                if key.contains("::") {
+                    by_chat.insert(chat, *vis);
+                } else {
+                    by_chat.entry(chat).or_insert(*vis);
+                }
+            }
+        }
+        by_chat.into_values().filter(|v| !v.is_default()).count()
+    }
+
+    /// Returns media visibility rules for `chat` (default account fallback helper).
+    pub fn media_visibility_for(&self, chat: &str) -> ChatMediaVisibility {
+        self.media_visibility_for_account(&AccountId("1".into()), chat)
+    }
+
+    /// Set of chats whose downloaded files must remain in the private app cache (default account fallback helper).
+    pub fn private_media_chats(&self) -> HashSet<ChatId> {
+        self.private_media_chats_for_account(&AccountId("1".into()))
     }
 
     /// Returns per-chat privacy overrides for `chat` (defaulting to all false/`None`).
@@ -1193,6 +1354,10 @@ impl GbSettings {
     }
 
     pub fn worker_config(&self) -> GbWorkerConfig {
+        self.worker_config_for(&AccountId("1".into()))
+    }
+
+    pub fn worker_config_for(&self, account: &AccountId) -> GbWorkerConfig {
         let view_once_pairing_profile = self.effective_view_once_pairing_profile();
         GbWorkerConfig {
             freeze_last_seen: self.freeze_last_seen || self.ghost_mode,
@@ -1219,7 +1384,7 @@ impl GbSettings {
             voice_changer: self.voice_changer,
             video_send_mode: self.video_send_mode,
             max_inline_video_mb: self.effective_max_inline_video_mb(),
-            private_media_chats: self.private_media_chats(),
+            private_media_chats: self.private_media_chats_for_account(account),
             auto_download: true,
             download_rules: self.download_rules.clone(),
             status_hd_quality: self.status_hd_quality,
@@ -1368,6 +1533,8 @@ pub struct GbRuntimeState {
     pub status_audience_search: String,
     pub status_video_started: Option<String>,
     pub status_video_failed: Option<String>,
+    /// Whether the "Viewed by" viewer-list drawer is open on the Story Stage for an own status.
+    pub status_viewers_open: bool,
     /// Last tick second for scheduled messages / reminders.
     pub last_tick_sec: i64,
     /// Last Unix second when expired (>24h) statuses were pruned.
@@ -1458,6 +1625,7 @@ impl Default for GbRuntimeState {
             status_audience_search: String::new(),
             status_video_started: None,
             status_video_failed: None,
+            status_viewers_open: false,
             last_tick_sec: 0,
             last_status_prune_sec: 0,
         }
@@ -1642,12 +1810,48 @@ impl GbRuntimeState {
             if entry.sender_name.is_some() {
                 existing.sender_name = entry.sender_name;
             }
+            for viewer in entry.viewers {
+                if let Some(prev) = existing.viewers.iter_mut().find(|v| v.id == viewer.id) {
+                    if prev.name.is_none() && viewer.name.is_some() {
+                        prev.name = viewer.name;
+                    }
+                    prev.viewed_at = prev.viewed_at.max(viewer.viewed_at);
+                } else {
+                    existing.viewers.push(viewer);
+                }
+            }
             return false;
         }
         self.statuses.insert(0, entry);
         if self.statuses.len() > 200 {
             self.statuses.truncate(200);
         }
+        true
+    }
+
+    /// Records that `viewer` read our status with `status_id`, deduplicating by viewer ID
+    /// and ordering newest views first. Returns `true` when the entry changed.
+    pub fn record_status_viewer(&mut self, status_id: &str, viewer: StatusViewer) -> bool {
+        let Some(entry) = self.statuses.iter_mut().find(|s| s.id == status_id) else {
+            return false;
+        };
+        if let Some(existing) = entry.viewers.iter_mut().find(|v| v.id == viewer.id) {
+            let mut changed = false;
+            if existing.name.is_none() && viewer.name.is_some() {
+                existing.name = viewer.name;
+                changed = true;
+            }
+            if viewer.viewed_at > existing.viewed_at {
+                existing.viewed_at = viewer.viewed_at;
+                changed = true;
+            }
+            if changed {
+                entry.viewers.sort_by(|a, b| b.viewed_at.cmp(&a.viewed_at));
+            }
+            return changed;
+        }
+        entry.viewers.push(viewer);
+        entry.viewers.sort_by(|a, b| b.viewed_at.cmp(&a.viewed_at));
         true
     }
 
@@ -2025,6 +2229,7 @@ mod tests {
             mime: None,
             deleted_by_sender: false,
             viewed: false,
+            viewers: Vec::new(),
         });
         assert!(rt.handle_status_revoke("st1", true));
         assert_eq!(rt.statuses.len(), 1);
@@ -2394,6 +2599,7 @@ mod tests {
             mime: Some("image/jpeg".into()),
             deleted_by_sender: false,
             viewed: false,
+            viewers: Vec::new(),
         };
         assert!(rt.upsert_status(entry.clone()));
         let mut updated = entry;
@@ -2580,6 +2786,7 @@ mod tests {
             mime: None,
             deleted_by_sender: false,
             viewed: false,
+            viewers: Vec::new(),
         };
         let expired = StatusEntry {
             id: "s-old".into(),
@@ -2592,6 +2799,7 @@ mod tests {
             mime: None,
             deleted_by_sender: false,
             viewed: false,
+            viewers: Vec::new(),
         };
         runtime.statuses.push(fresh);
         runtime.statuses.push(expired);
@@ -2599,5 +2807,64 @@ mod tests {
         assert_eq!(runtime.statuses.len(), 1);
         assert_eq!(runtime.statuses[0].id, "s-fresh");
         assert!(!runtime.prune_expired_statuses(now));
+    }
+
+    #[test]
+    fn record_status_viewer_deduplicates_orders_newest_first_and_serde_defaults() {
+        let legacy_json = r#"{
+            "id": "st-own",
+            "sender": "551100000000@s.whatsapp.net",
+            "sender_name": "You",
+            "timestamp": 1750100000,
+            "kind": "image",
+            "text": null,
+            "media_path": null,
+            "mime": "image/jpeg",
+            "deleted_by_sender": false,
+            "viewed": true
+        }"#;
+        let parsed: StatusEntry = serde_json::from_str(legacy_json).expect("legacy status json");
+        assert!(parsed.viewers.is_empty());
+
+        let mut rt = GbRuntimeState::default();
+        rt.statuses.push(parsed);
+        assert!(rt.record_status_viewer(
+            "st-own",
+            StatusViewer {
+                id: "alice@s.whatsapp.net".into(),
+                name: None,
+                viewed_at: 100,
+            }
+        ));
+        assert!(rt.record_status_viewer(
+            "st-own",
+            StatusViewer {
+                id: "bob@s.whatsapp.net".into(),
+                name: Some("Bob".into()),
+                viewed_at: 200,
+            }
+        ));
+        assert!(rt.record_status_viewer(
+            "st-own",
+            StatusViewer {
+                id: "alice@s.whatsapp.net".into(),
+                name: Some("Alice".into()),
+                viewed_at: 300,
+            }
+        ));
+        assert!(!rt.record_status_viewer(
+            "st-own",
+            StatusViewer {
+                id: "alice@s.whatsapp.net".into(),
+                name: Some("Alice".into()),
+                viewed_at: 250,
+            }
+        ));
+        let viewers = &rt.statuses[0].viewers;
+        assert_eq!(viewers.len(), 2);
+        assert_eq!(viewers[0].id, "alice@s.whatsapp.net");
+        assert_eq!(viewers[0].name.as_deref(), Some("Alice"));
+        assert_eq!(viewers[0].viewed_at, 300);
+        assert_eq!(viewers[1].id, "bob@s.whatsapp.net");
     }
 }

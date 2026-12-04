@@ -4196,6 +4196,8 @@ pub enum Action {
         segment_secs: u32,
         caption: String,
     },
+    /// Cancels an in-flight Status publish operation.
+    GbCancelStatusPublish,
     /// Toggles per-contact new-status notifications (module 32).
     GbToggleWatchStatus(ChatId),
     /// Requests a dry-run preview for the current selective cleanup filter (module 25).

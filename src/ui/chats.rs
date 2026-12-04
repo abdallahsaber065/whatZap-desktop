@@ -1691,12 +1691,7 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
             stamp_galley.clone(),
             stamp_color,
         );
-        let tag_info = if blur_row {
-            None
-        } else {
-            super::blocking::compact_tag_info(app, ui, &chat.id)
-        };
-        let comm_tag: Option<(f32, String)> = if blur_row || tag_info.is_some() {
+        let comm_tag: Option<(f32, String)> = if blur_row {
             None
         } else if let Some(comm) = chat.community_name.as_deref().filter(|s| !s.is_empty()) {
             let clipped = if comm.chars().count() > 18 {
@@ -1720,10 +1715,7 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
         } else {
             None
         };
-        let tag_reserve = tag_info
-            .as_ref()
-            .map_or(0.0, |(width, _, _)| width + 6.0)
-            + comm_tag.as_ref().map_or(0.0, |(width, _)| width + 6.0);
+        let tag_reserve = comm_tag.as_ref().map_or(0.0, |(width, _)| width + 6.0);
         let name_width = (right - stamp_galley.size().x - 8.0 - left - tag_reserve).max(0.0);
         let name_font = if unread {
             theme::semibold(14.5)
@@ -1737,21 +1729,9 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
         };
         let name = widgets::line(ui, shown_title, name_font, palette.text, name_width, 1);
         name.paint(ui, pos2(left, name_top), palette.text);
-        if let Some((tag_w, label, likelihood)) = tag_info {
-            let tag_x = (left + name.size().x + 6.0)
-                .min(right - stamp_galley.size().x - 8.0 - tag_w);
-            if tag_x >= left + 20.0 {
-                super::blocking::paint_compact_tag(
-                    app,
-                    ui,
-                    pos2(tag_x, name_top - 1.0),
-                    label.as_ref(),
-                    likelihood,
-                );
-            }
-        } else if let Some((tag_w, label)) = comm_tag {
-            let tag_x = (left + name.size().x + 6.0)
-                .min(right - stamp_galley.size().x - 8.0 - tag_w);
+        if let Some((tag_w, label)) = comm_tag {
+            let tag_x =
+                (left + name.size().x + 6.0).min(right - stamp_galley.size().x - 8.0 - tag_w);
             if tag_x >= left + 20.0 {
                 let galley = ui
                     .painter()
@@ -2433,7 +2413,11 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
     ) {
         app.actions.push(Action::GbOpenChatPrivacy(chat.id.clone()));
     }
-    let media_hidden = app.settings.gb.media_visibility_for(&chat.id).hide_in_chat;
+    let media_hidden = app
+        .settings
+        .gb
+        .media_visibility_for_account(&app.account().id, &chat.id)
+        .hide_in_chat;
     let media_label = if media_hidden {
         crate::i18n::gettext(locale, "Show media in chat")
     } else {
@@ -2494,7 +2478,6 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
     // Blocking, clearing and deleting reach WhatsApp and need a connection.
     let connected = app.is_connected();
     super::blocking::menu(app, ui, &chat.id);
-    super::blocking::check_menu_item(app, ui, &chat.id);
     if widgets::menu_item_enabled(
         ui,
         palette,

@@ -282,7 +282,22 @@ fn tile(
             .corner_radius(4.0)
             .paint_at(ui, rect.shrink(4.0));
     } else {
-        theme::paint_icon(ui, Icon::FileText, rect, 24.0, palette.secondary);
+        let is_video = matches!(
+            &item.item,
+            Pending::File(path) | Pending::Document(path)
+                if crate::backend::status_publisher::is_video_path(path)
+        );
+        theme::paint_icon(
+            ui,
+            if is_video {
+                Icon::Video
+            } else {
+                Icon::FileText
+            },
+            rect,
+            24.0,
+            palette.secondary,
+        );
     }
     if selected {
         ui.painter().rect_stroke(
@@ -347,6 +362,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             })
             .all(|staged| matches!(&staged.item, Pending::Document(_)));
     let mut photo_hd = has_photos && !as_documents && app.settings.gb.send_images_hd;
+    let can_view_once = total == 1
+        && matches!(
+            app.pending.first().map(|s| &s.item),
+            Some(Pending::Picture { .. })
+        )
+        || (total == 1
+            && matches!(
+                app.pending.first().map(|s| &s.item),
+                Some(Pending::File(path) | Pending::Document(path))
+                    if Pending::is_view_once_media_file(path)
+            ));
+    let mut view_once = app.pending_view_once && !as_documents;
     let max_inline_video_bytes =
         u64::from(app.settings.gb.effective_max_inline_video_mb()) * 1024 * 1024;
     let Some(item) = app.pending.get_mut(selected) else {
@@ -363,12 +390,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         Pending::File(path) => crate::backend::status_publisher::is_video_path(path),
         _ => false,
     };
+    let is_any_video = match &item.item {
+        Pending::File(path) | Pending::Document(path) => {
+            crate::backend::status_publisher::is_video_path(path)
+        }
+        _ => false,
+    };
     let exceeds_limit =
         selected_size.is_some_and(|size| size > crate::model::WHATSAPP_MAX_DOCUMENT_BYTES);
     let mut edit = false;
     let mut close = false;
     let mut toggle_documents: Option<bool> = None;
     let mut toggle_photo_hd: Option<bool> = None;
+    let mut toggle_view_once: Option<bool> = None;
     ui.painter()
         .rect_filled(ui.available_rect_before_wrap(), 0.0, palette.surface);
     ui.add_space(6.0);
@@ -442,10 +476,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         });
     });
-    if has_photos || has_media_files || exceeds_limit {
+    if has_photos || has_media_files || can_view_once || exceeds_limit {
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.add_space(12.0);
+            if can_view_once && !exceeds_limit {
+                let vo_label = crate::i18n::gettext(locale, "View once");
+                if ui.checkbox(&mut view_once, vo_label.as_ref()).changed() {
+                    toggle_view_once = Some(view_once);
+                }
+            }
             if has_photos {
                 let hd_label =
                     crate::i18n::gettext(locale, "Send photo in HD (original quality)");
@@ -515,7 +555,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             );
             body.add_space((rect.height() / 2.0 - 65.0).max(0.0));
             let (icon, _) = body.allocate_exact_size(Vec2::splat(64.0), Sense::hover());
-            theme::paint_icon(&body, Icon::FileText, icon, 54.0, palette.secondary);
+            theme::paint_icon(
+                &body,
+                if is_any_video {
+                    Icon::Video
+                } else {
+                    Icon::FileText
+                },
+                icon,
+                54.0,
+                palette.secondary,
+            );
             body.add(egui::Label::new(egui::RichText::new(name).color(palette.text)).wrap());
             if let Some(size) = selected_size {
                 body.label(
@@ -527,6 +577,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 );
             }
         }
+    }
+    if let Some(vo) = toggle_view_once {
+        app.actions.push(Action::SetPendingViewOnce(vo));
     }
     if let Some(hd) = toggle_photo_hd {
         app.settings.gb.send_images_hd = hd;

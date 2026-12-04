@@ -1339,6 +1339,7 @@ pub async fn run(
         client: None,
         handle: None,
         pairing_raw_lease: None,
+        status_publish_task: None,
         call: None,
         phone_only_calls: Vec::new(),
         call_devices: crate::calls::DeviceList::default(),
@@ -2189,6 +2190,8 @@ struct Worker {
     /// Raw-node forwarding lease held only while an unlinked session is pairing,
     /// dropped on first `Event::Connected` and in `stop_bot()` for zero runtime overhead.
     pairing_raw_lease: Option<whatsapp_rust::RawNodeLease>,
+    /// Active background Status publish task, aborted on `CancelStatusPublish` or `stop_bot`.
+    status_publish_task: Option<tokio::task::JoinHandle<()>>,
     wa_sender: mpsc::UnboundedSender<RuntimeEvent>,
     me_pn: Option<String>,
     me_lid: Option<String>,
@@ -4476,6 +4479,9 @@ impl Worker {
     async fn stop_bot(&mut self) {
         self.blocklist.invalidate();
         self.pairing_raw_lease = None;
+        if let Some(task) = self.status_publish_task.take() {
+            task.abort();
+        }
         self.call_interceptor = None;
         self.ghost_privacy_generation = self.ghost_privacy_generation.wrapping_add(1);
         self.ghost_privacy_in_flight = false;
@@ -6345,6 +6351,25 @@ impl Worker {
             _ => return,
         };
         let at = receipt.timestamp.timestamp();
+        if receipt.source.chat.is_status_broadcast() {
+            if matches!(status, Delivery::Read | Delivery::Played) {
+                let viewer = self.canonical(&receipt.source.sender);
+                if !self.is_me(&viewer) {
+                    let name = self.name_for(&viewer);
+                    for id in &receipt.message_ids {
+                        self.emit(Event::StatusViewed {
+                            status_id: id.to_string(),
+                            viewer: crate::gb::StatusViewer {
+                                id: viewer.clone(),
+                                name: name.clone(),
+                                viewed_at: at,
+                            },
+                        });
+                    }
+                }
+            }
+            return;
+        }
         // A receipt for an edit is about the message that was edited.
         let mut message_ids: Vec<String> = Vec::with_capacity(receipt.message_ids.len());
         for id in &receipt.message_ids {
@@ -6671,7 +6696,8 @@ impl Worker {
                 media_path: None,
                 mime: mime.clone(),
                 deleted_by_sender: false,
-                viewed: false,
+                viewed: info.source.is_from_me,
+                viewers: Vec::new(),
             };
             self.emit(Event::StatusUpdate(entry.clone()));
             if let Some(client) = self.client.clone() {
@@ -6720,7 +6746,8 @@ impl Worker {
                 media_path: None,
                 mime: mime.clone(),
                 deleted_by_sender: false,
-                viewed: false,
+                viewed: info.source.is_from_me,
+                viewers: Vec::new(),
             };
             self.emit(Event::StatusUpdate(entry.clone()));
             if let Some(client) = self.client.clone() {
@@ -6770,7 +6797,8 @@ impl Worker {
                     media_path: None,
                     mime: None,
                     deleted_by_sender: false,
-                    viewed: false,
+                    viewed: info.source.is_from_me,
+                    viewers: Vec::new(),
                 }));
             }
         }
@@ -10746,6 +10774,15 @@ impl Worker {
                 segment_secs,
                 audience,
             } => self.publish_status_media(path, caption, hd, segment_secs, audience),
+            Command::CancelStatusPublish => {
+                if let Some(task) = self.status_publish_task.take() {
+                    task.abort();
+                } else {
+                    self.emit(Event::StatusPublished(Err(
+                        "Status publish cancelled.".to_owned()
+                    )));
+                }
+            }
             Command::ReplyStatus {
                 sender,
                 status_id,
@@ -14528,7 +14565,7 @@ impl Worker {
                 || paths.len() != 1
                 || !paths
                     .first()
-                    .is_some_and(|path| crate::app::Pending::is_view_once_photo_file(path)))
+                    .is_some_and(|path| crate::app::Pending::is_view_once_media_file(path)))
         {
             self.refuse(
                 chat,
@@ -14635,13 +14672,18 @@ impl Worker {
                             )
                             .await?
                         } else if mime.starts_with("video/") {
+                            let effective_video_mode = if view_once {
+                                crate::gb::VideoSendMode::CompressToFit
+                            } else {
+                                video_send_mode
+                            };
                             prepare_video_from_path(
                                 &client,
                                 &path,
                                 size,
                                 &mime,
                                 file_name.as_deref(),
-                                video_send_mode,
+                                effective_video_mode,
                                 max_inline_video_bytes,
                                 &transcode_dir,
                                 Some(&uploading),
@@ -14703,7 +14745,7 @@ impl Worker {
                             )
                         };
                         if view_once {
-                            mark_view_once_photo_message(&mut prepared.message)?;
+                            mark_view_once_media_message(&mut prepared.message)?;
                         }
                         if uploading.cancelled() {
                             return Err(UPLOAD_CANCELLED.to_owned());
@@ -15243,7 +15285,7 @@ impl Worker {
 
     /// Publishes a text Status update to `status@broadcast`.
     fn publish_status_text(
-        &self,
+        &mut self,
         text: String,
         background_argb: Option<u32>,
         audience: crate::gb::StatusAudienceSpec,
@@ -15268,32 +15310,78 @@ impl Worker {
                 return;
             }
         };
+        if let Some(prev) = self.status_publish_task.take() {
+            prev.abort();
+        }
         let bg = background_argb.unwrap_or(0xFF1E6E4F);
         let text = trimmed.to_owned();
+        let me = self.me();
         let events = self.events.clone();
         let waker = self.waker.clone();
-        tokio::spawn(async move {
-            let options = whatsapp_rust::StatusSendOptions::default().with_privacy(privacy);
-            let result = client
-                .status()
-                .send_text(
+        self.status_publish_task = Some(tokio::spawn(async move {
+            struct StatusPublishGuard {
+                events: std::sync::mpsc::Sender<Event>,
+                waker: Waker,
+                sent: bool,
+            }
+            impl Drop for StatusPublishGuard {
+                fn drop(&mut self) {
+                    if !self.sent {
+                        let _ = self.events.send(Event::StatusPublished(Err(
+                            "Status publish cancelled.".to_owned(),
+                        )));
+                        self.waker.wake();
+                    }
+                }
+            }
+            let mut guard = StatusPublishGuard {
+                events: events.clone(),
+                waker: waker.clone(),
+                sent: false,
+            };
+            let options = whatsapp_rust::StatusSendOptions::default()
+                .with_privacy(privacy)
+                .with_device_freshness(whatsapp_rust::Freshness::Refresh);
+            let result = match tokio::time::timeout(
+                Duration::from_secs(90),
+                client.status().send_text(
                     &text,
                     bg,
                     wa::message::extended_text_message::FontType::SYSTEM,
                     &recipients,
                     options,
-                )
-                .await
-                .map(|_| 1usize)
-                .map_err(|error| error.to_string());
+                ),
+            )
+            .await
+            {
+                Ok(Ok(sent)) => {
+                    let _ = events.send(Event::StatusUpdate(crate::gb::StatusEntry {
+                        id: sent.message_id.to_string(),
+                        sender: me,
+                        sender_name: Some("You".to_owned()),
+                        timestamp: crate::util::now(),
+                        kind: crate::gb::StatusKind::Text,
+                        text: Some(text),
+                        media_path: None,
+                        mime: None,
+                        deleted_by_sender: false,
+                        viewed: true,
+                        viewers: Vec::new(),
+                    }));
+                    Ok(1usize)
+                }
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(_) => Err("Timed out while publishing status.".to_owned()),
+            };
+            guard.sent = true;
             let _ = events.send(Event::StatusPublished(result));
             waker.wake();
-        });
+        }));
     }
 
     /// Publishes an HD image or auto-segmented long video Status update to `status@broadcast`.
     fn publish_status_media(
-        &self,
+        &mut self,
         path: PathBuf,
         caption: Option<String>,
         hd: bool,
@@ -15313,11 +15401,38 @@ impl Worker {
                 return;
             }
         };
+        if let Some(prev) = self.status_publish_task.take() {
+            prev.abort();
+        }
         let caption = caption.filter(|c| !c.trim().is_empty());
+        let me = self.me();
+        let status_dir = self.dirs.media_cache_dir().join("statuses");
         let events = self.events.clone();
         let waker = self.waker.clone();
-        tokio::spawn(async move {
-            let options = whatsapp_rust::StatusSendOptions::default().with_privacy(privacy);
+        self.status_publish_task = Some(tokio::spawn(async move {
+            struct StatusPublishGuard {
+                events: std::sync::mpsc::Sender<Event>,
+                waker: Waker,
+                sent: bool,
+            }
+            impl Drop for StatusPublishGuard {
+                fn drop(&mut self) {
+                    if !self.sent {
+                        let _ = self.events.send(Event::StatusPublished(Err(
+                            "Status publish cancelled.".to_owned(),
+                        )));
+                        self.waker.wake();
+                    }
+                }
+            }
+            let mut guard = StatusPublishGuard {
+                events: events.clone(),
+                waker: waker.clone(),
+                sent: false,
+            };
+            let options = whatsapp_rust::StatusSendOptions::default()
+                .with_privacy(privacy)
+                .with_device_freshness(whatsapp_rust::Freshness::Refresh);
             let result: Result<usize, String> = if super::status_publisher::is_video_path(&path) {
                 async {
                     let work_dir = tempfile::Builder::new()
@@ -15326,12 +15441,16 @@ impl Worker {
                         .map_err(|error| format!("Could not create temp directory: {error}"))?;
                     let work_path = work_dir.path().to_path_buf();
                     let seg_opts = super::status_publisher::StatusMediaOptions { hd, segment_secs };
-                    let clips = tokio::task::spawn_blocking(move || {
-                        super::status_publisher::prepare_status_video_segments(
-                            &path, seg_opts, &work_path,
-                        )
-                    })
+                    let clips = tokio::time::timeout(
+                        Duration::from_secs(180),
+                        tokio::task::spawn_blocking(move || {
+                            super::status_publisher::prepare_status_video_segments(
+                                &path, seg_opts, &work_path,
+                            )
+                        }),
+                    )
                     .await
+                    .map_err(|_| "Timed out while preparing status video.".to_owned())?
                     .map_err(|error| error.to_string())??;
                     let total = clips.len();
                     for (idx, clip) in clips.into_iter().enumerate() {
@@ -15342,25 +15461,31 @@ impl Worker {
                             .await
                             .map(|meta| meta.len())
                             .unwrap_or(0);
-                        let upload = if clip_size >= crate::model::STREAM_UPLOAD_THRESHOLD {
-                            upload_file_stream(&client, &clip.path, MediaType::Video, None).await?
-                        } else {
-                            let bytes = tokio::fs::read(&clip.path)
-                                .await
-                                .map_err(|error| error.to_string())?;
-                            client
-                                .upload(bytes, MediaType::Video, UploadOptions::default())
-                                .await
-                                .map_err(|error| error.to_string())?
-                        };
+                        let upload = tokio::time::timeout(Duration::from_secs(90), async {
+                            if clip_size >= crate::model::STREAM_UPLOAD_THRESHOLD {
+                                upload_file_stream(&client, &clip.path, MediaType::Video, None)
+                                    .await
+                            } else {
+                                let bytes = tokio::fs::read(&clip.path)
+                                    .await
+                                    .map_err(|error| error.to_string())?;
+                                client
+                                    .upload(bytes, MediaType::Video, UploadOptions::default())
+                                    .await
+                                    .map_err(|error| error.to_string())
+                            }
+                        })
+                        .await
+                        .map_err(|_| "Timed out while uploading status video.".to_owned())??;
+                        let clip_caption = if idx == 0 { caption.clone() } else { None };
                         let mut msg = video_message(upload, {
                             let mut opts = VideoOptions::default()
                                 .with_mimetype("video/mp4")
                                 .with_duration_seconds(clip.seconds);
-                            opts.jpeg_thumbnail = Some(clip.thumbnail);
-                            if idx == 0 {
-                                opts.caption = caption.clone();
+                            if !clip.thumbnail.is_empty() {
+                                opts.jpeg_thumbnail = Some(clip.thumbnail);
                             }
+                            opts.caption = clip_caption.clone();
                             opts
                         });
                         if let Some(video) = msg.video_message.as_option_mut() {
@@ -15368,11 +15493,40 @@ impl Worker {
                             video.height = Some(clip.height);
                             video.seconds = Some(clip.seconds);
                         }
-                        client
-                            .status()
-                            .send_raw(msg, &recipients, options.clone())
-                            .await
-                            .map_err(|error| error.to_string())?;
+                        let sent = tokio::time::timeout(
+                            Duration::from_secs(90),
+                            client.status().send_raw(msg, &recipients, options.clone()),
+                        )
+                        .await
+                        .map_err(|_| "Timed out while publishing status video.".to_owned())?
+                        .map_err(|error| error.to_string())?;
+                        let id = sent.message_id.to_string();
+                        let safe_id: String = id
+                            .chars()
+                            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                            .collect();
+                        let cached_path = status_dir.join(format!("{safe_id}.mp4"));
+                        let saved_path = if tokio::fs::create_dir_all(&status_dir).await.is_ok()
+                            && tokio::fs::copy(&clip.path, &cached_path).await.is_ok()
+                        {
+                            Some(cached_path)
+                        } else {
+                            None
+                        };
+                        let _ = events.send(Event::StatusUpdate(crate::gb::StatusEntry {
+                            id,
+                            sender: me.clone(),
+                            sender_name: Some("You".to_owned()),
+                            timestamp: crate::util::now(),
+                            kind: crate::gb::StatusKind::Video,
+                            text: clip_caption,
+                            media_path: saved_path,
+                            mime: Some("video/mp4".to_owned()),
+                            deleted_by_sender: false,
+                            viewed: true,
+                            viewers: Vec::new(),
+                        }));
+                        waker.wake();
                         if part < total {
                             tokio::time::sleep(Duration::from_millis(800)).await;
                         }
@@ -15383,41 +15537,82 @@ impl Worker {
                 .await
             } else {
                 async {
-                    let prepared = tokio::task::spawn_blocking(move || {
-                        super::status_publisher::prepare_status_image(&path, hd)
-                    })
+                    let prepared = tokio::time::timeout(
+                        Duration::from_secs(60),
+                        tokio::task::spawn_blocking(move || {
+                            super::status_publisher::prepare_status_image(&path, hd)
+                        }),
+                    )
                     .await
+                    .map_err(|_| "Timed out while preparing status image.".to_owned())?
                     .map_err(|error| error.to_string())??;
-                    let upload = client
-                        .upload(
+                    let jpeg_for_cache = prepared.jpeg_bytes.clone();
+                    let upload = tokio::time::timeout(
+                        Duration::from_secs(90),
+                        client.upload(
                             prepared.jpeg_bytes,
                             MediaType::Image,
                             UploadOptions::default(),
-                        )
-                        .await
-                        .map_err(|error| error.to_string())?;
+                        ),
+                    )
+                    .await
+                    .map_err(|_| "Timed out while uploading status image.".to_owned())?
+                    .map_err(|error| error.to_string())?;
                     let mut msg = image_message(upload, {
                         let mut opts = ImageOptions::default().with_mimetype("image/jpeg");
-                        opts.jpeg_thumbnail = Some(prepared.thumbnail);
-                        opts.caption = caption;
+                        if !prepared.thumbnail.is_empty() {
+                            opts.jpeg_thumbnail = Some(prepared.thumbnail);
+                        }
+                        opts.caption = caption.clone();
                         opts
                     });
                     if let Some(image) = msg.image_message.as_option_mut() {
                         image.width = Some(prepared.width);
                         image.height = Some(prepared.height);
                     }
-                    client
-                        .status()
-                        .send_raw(msg, &recipients, options)
-                        .await
-                        .map_err(|error| error.to_string())?;
+                    let sent = tokio::time::timeout(
+                        Duration::from_secs(90),
+                        client.status().send_raw(msg, &recipients, options),
+                    )
+                    .await
+                    .map_err(|_| "Timed out while publishing status image.".to_owned())?
+                    .map_err(|error| error.to_string())?;
+                    let id = sent.message_id.to_string();
+                    let safe_id: String = id
+                        .chars()
+                        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                        .collect();
+                    let cached_path = status_dir.join(format!("{safe_id}.jpg"));
+                    let saved_path = if tokio::fs::create_dir_all(&status_dir).await.is_ok()
+                        && tokio::fs::write(&cached_path, &jpeg_for_cache)
+                            .await
+                            .is_ok()
+                    {
+                        Some(cached_path)
+                    } else {
+                        None
+                    };
+                    let _ = events.send(Event::StatusUpdate(crate::gb::StatusEntry {
+                        id,
+                        sender: me,
+                        sender_name: Some("You".to_owned()),
+                        timestamp: crate::util::now(),
+                        kind: crate::gb::StatusKind::Image,
+                        text: caption,
+                        media_path: saved_path,
+                        mime: Some("image/jpeg".to_owned()),
+                        deleted_by_sender: false,
+                        viewed: true,
+                        viewers: Vec::new(),
+                    }));
                     Ok(1)
                 }
                 .await
             };
+            guard.sent = true;
             let _ = events.send(Event::StatusPublished(result));
             waker.wake();
-        });
+        }));
     }
 
     /// Dispatches a sticker with its explicit quote and returns both on refusal.
@@ -15869,6 +16064,34 @@ async fn send_outgoing(
     ephemeral_expiration: Option<u32>,
     done: Option<oneshot::Sender<()>>,
 ) {
+    struct SendGuard {
+        commands: mpsc::UnboundedSender<Command>,
+        chat: ChatId,
+        id: String,
+        done: Option<oneshot::Sender<()>>,
+        completed: bool,
+    }
+    impl Drop for SendGuard {
+        fn drop(&mut self) {
+            if !self.completed {
+                if let Some(done) = self.done.take() {
+                    let _ = done.send(());
+                }
+                let _ = self.commands.send(Command::Sent {
+                    chat: self.chat.clone(),
+                    id: self.id.clone(),
+                    error: Some("Message send interrupted".to_owned()),
+                });
+            }
+        }
+    }
+    let mut guard = SendGuard {
+        commands: commands.clone(),
+        chat: chat.clone(),
+        id: id.clone(),
+        done,
+        completed: false,
+    };
     let result = async {
         if jid.is_group() {
             // Uses whatsapp-rust's send cache; only a miss queries the server,
@@ -15944,7 +16167,8 @@ async fn send_outgoing(
         Err(last_err)
     }
     .await;
-    if let Some(done) = done {
+    guard.completed = true;
+    if let Some(done) = guard.done.take() {
         let _ = done.send(());
     }
     let _ = commands.send(Command::Sent {
@@ -18654,26 +18878,33 @@ fn add_mentions(message: &mut wa::Message, mentions: &[String]) {
 /// library recognizes this field when it builds the outgoing stanza metadata.
 fn mark_view_once_photo(prepared: &mut Prepared) -> Result<(), String> {
     if !matches!(&prepared.content, Content::Image { .. }) {
-        return Err("View once is only available for photos".to_owned());
+        return Err("View once is only available for photos and videos".to_owned());
     }
-    mark_view_once_photo_message(&mut prepared.message)
+    mark_view_once_media_message(&mut prepared.message)
 }
 
-fn mark_view_once_photo_message(message: &mut wa::Message) -> Result<(), String> {
-    let Some(image) = message.image_message.as_option_mut() else {
-        return Err("View once is only available for photos".to_owned());
-    };
-    image.view_once = Some(true);
-    Ok(())
+fn mark_view_once_media_message(message: &mut wa::Message) -> Result<(), String> {
+    if let Some(image) = message.image_message.as_option_mut() {
+        image.view_once = Some(true);
+        return Ok(());
+    }
+    if let Some(video) = message.video_message.as_option_mut() {
+        video.view_once = Some(true);
+        return Ok(());
+    }
+    Err("View once is only available for photos and videos".to_owned())
 }
 
-/// Keeps the outgoing photo's thumbnail on the wire, but out of its local archive.
-/// Prepared attachments carry their photo directly in `image_message`.
+/// Keeps the outgoing photo/video's thumbnail on the wire, but out of its local archive.
+/// Prepared attachments carry their media directly in `image_message` or `video_message`.
 fn attachment_archive_raw(message: &wa::Message) -> Vec<u8> {
     if message.is_view_once() {
         let mut archived = message.clone();
         if let Some(image) = archived.image_message.as_option_mut() {
             image.jpeg_thumbnail = None;
+        }
+        if let Some(video) = archived.video_message.as_option_mut() {
+            video.jpeg_thumbnail = None;
         }
         archived.encode_to_vec()
     } else {
@@ -25945,6 +26176,7 @@ mod receipt_tests {
             client: None,
             handle: None,
             pairing_raw_lease: None,
+            status_publish_task: None,
             call: None,
             phone_only_calls: Vec::new(),
             call_devices: crate::calls::DeviceList::default(),
@@ -30266,11 +30498,7 @@ mod receipt_tests {
                 false,
                 Refusal::UnsupportedViewOnce,
             ),
-            (
-                vec![PathBuf::from("clip.mp4")],
-                false,
-                Refusal::UnsupportedViewOnce,
-            ),
+            (vec![PathBuf::from("clip.mp4")], false, Refusal::Offline),
             (
                 vec![PathBuf::from("photo.bmp")],
                 false,
@@ -34821,6 +35049,82 @@ mod ghost_mode_tests {
                 .unwrap()
                 .unwrap()
                 .forwarded
+        );
+    }
+
+    #[test]
+    fn status_broadcast_read_receipt_emits_status_viewed_and_ignores_self() {
+        let (mut worker, events, _commands, _wa) = super::receipt_tests::worker();
+        let peer_jid: Jid = "5511999998888@s.whatsapp.net".parse().unwrap();
+        let me_jid: Jid = worker.me().parse().unwrap();
+        let now = whatsapp_rust::wacore::time::now_utc();
+
+        let peer_receipt = wa_events::Receipt::builder()
+            .message_ids(vec!["st-own-1".into()])
+            .source(MessageSource {
+                chat: Jid::status_broadcast(),
+                sender: peer_jid,
+                is_from_me: false,
+                is_group: false,
+                ..Default::default()
+            })
+            .timestamp(now)
+            .r#type(ReceiptType::Read)
+            .offline(false)
+            .build();
+        worker.on_receipt(&peer_receipt);
+
+        let self_receipt = wa_events::Receipt::builder()
+            .message_ids(vec!["st-own-1".into()])
+            .source(MessageSource {
+                chat: Jid::status_broadcast(),
+                sender: me_jid,
+                is_from_me: true,
+                is_group: false,
+                ..Default::default()
+            })
+            .timestamp(now)
+            .r#type(ReceiptType::Read)
+            .offline(false)
+            .build();
+        worker.on_receipt(&self_receipt);
+
+        let viewed: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+            .filter_map(|ev| match ev {
+                Event::StatusViewed { status_id, viewer } => Some((status_id, viewer)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(viewed.len(), 1);
+        assert_eq!(viewed[0].0, "st-own-1");
+        assert_eq!(viewed[0].1.id, "5511999998888@s.whatsapp.net");
+        assert_eq!(viewed[0].1.viewed_at, now.timestamp());
+    }
+
+    #[test]
+    fn view_once_media_marks_video_and_strips_archive_thumbnail() {
+        let mut msg = wa::Message::default();
+        let mut video = wa::message::VideoMessage::default();
+        video.mimetype = Some("video/mp4".to_owned());
+        video.jpeg_thumbnail = Some(vec![0xFF, 0xD8, 0xFF]);
+        msg.video_message = whatsapp_rust::prelude::MessageField::some(video);
+        mark_view_once_media_message(&mut msg).expect("video supports view-once");
+        assert!(msg.is_view_once());
+        assert_eq!(
+            msg.video_message.as_option().and_then(|v| v.view_once),
+            Some(true)
+        );
+        let archived_bytes = attachment_archive_raw(&msg);
+        let mut slice = archived_bytes.as_slice();
+        let archived = wa::Message::decode(&mut slice).expect("decode archived");
+        assert!(archived.is_view_once());
+        assert!(
+            archived
+                .video_message
+                .as_option()
+                .and_then(|v| v.jpeg_thumbnail.as_ref())
+                .is_none(),
+            "archived view-once video must strip jpeg_thumbnail"
         );
     }
 }
