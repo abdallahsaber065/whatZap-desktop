@@ -855,11 +855,26 @@ pub fn apply(ctx: &egui::Context, palette: &Palette) {
 /// platform's font (Settings, Appearance, Font).
 static INTER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Whether the active UI language is Arabic, so Inter + bundled Noto Sans Arabic
+/// takes precedence over Windows' default Arabic glyphs for crisp typography.
+static ARABIC_UI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Bundled Noto Sans Arabic variable font (SIL OFL 1.1, wght 100–900).
+const NOTO_SANS_ARABIC: &[u8] = include_bytes!("../assets/fonts/NotoSansArabic.ttf");
+
 /// Chooses the interface's typeface and installs it. Call it before
 /// [`install`] with the saved choice, and again when the choice changes.
 pub fn set_font(ctx: &egui::Context, font: crate::settings::FontChoice) {
     let inter = font == crate::settings::FontChoice::Inter;
     if INTER.swap(inter, std::sync::atomic::Ordering::AcqRel) != inter {
+        install_fonts(ctx);
+    }
+}
+
+/// Switches font priority when entering or leaving Arabic UI so Arabic renders
+/// with bundled Noto Sans Arabic across all four weights on every OS.
+pub fn set_arabic_ui(ctx: &egui::Context, arabic: bool) {
+    if ARABIC_UI.swap(arabic, std::sync::atomic::Ordering::AcqRel) != arabic {
         install_fonts(ctx);
     }
 }
@@ -871,9 +886,13 @@ pub fn inter_chosen() -> bool {
 }
 
 /// The typeface the interface is asked to draw with: the setting's, and
-/// always Inter in tests, so layouts do not depend on the machine.
+/// always Inter in tests (or when Arabic UI is active so bundled Noto Sans
+/// Arabic is never shadowed by legacy system Arabic faces).
 fn primary_font() -> fastframe_fonts::Primary {
-    if cfg!(test) || INTER.load(std::sync::atomic::Ordering::Acquire) {
+    if cfg!(test)
+        || INTER.load(std::sync::atomic::Ordering::Acquire)
+        || ARABIC_UI.load(std::sync::atomic::Ordering::Acquire)
+    {
         fastframe_fonts::Primary::Inter
     } else {
         fastframe_fonts::Primary::System
@@ -881,17 +900,44 @@ fn primary_font() -> fastframe_fonts::Primary {
 }
 
 /// The chosen interface font at four weights (the platform's, or Inter
-/// where there is none), egui's own fonts behind it, and installed fonts
-/// for the scripts it lacks, hinted as the desktop asks. Inter also draws
-/// the [`tabular`] timers.
+/// where there is none), bundled Noto Sans Arabic for crisp Arabic at every
+/// weight, egui's own fonts behind it, and installed fonts for the scripts it
+/// lacks, hinted as the desktop asks. Inter also draws the [`tabular`] timers.
 fn install_fonts(ctx: &egui::Context) {
     let primary = primary_font();
     let mut fonts = fastframe_fonts::FontSetup::default()
         .primary(primary)
         .definitions();
+    add_arabic(&mut fonts);
     add_tabular(&mut fonts);
     text_rendering().apply_to(&mut fonts);
     ctx.set_fonts(fonts);
+}
+
+/// Registers bundled Noto Sans Arabic at each UI weight (`Regular` 400 through
+/// `Bold` 700), baseline-aligned and scaled to match Inter/Segoe UI.
+fn add_arabic(fonts: &mut egui::FontDefinitions) {
+    use fastframe_fonts::Weight;
+    for weight in Weight::ALL {
+        let name = format!("zapfast-arabic-{}", weight.name());
+        let mut data = egui::FontData::from_static(NOTO_SANS_ARABIC);
+        data.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", weight.value())]);
+        // Align Noto Sans Arabic (asc 1.374, desc -0.738) to Inter's baseline
+        // center and lift its optical scale slightly to match Latin x-height.
+        data.tweak.scale = 1.06;
+        data.tweak.y_offset_factor = 0.046;
+        fonts
+            .font_data
+            .insert(name.clone(), std::sync::Arc::new(data));
+        if let Some(family) = fonts.families.get_mut(&weight.family()) {
+            let pos = 1.min(family.len());
+            family.insert(pos, name);
+        }
+    }
+    if let Some(mono) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+        let pos = 1.min(mono.len());
+        mono.insert(pos, "zapfast-arabic-regular".to_owned());
+    }
 }
 
 /// Registers Inter at each weight as the [`tabular`] families, each falling
@@ -1213,6 +1259,36 @@ pub(crate) fn button_label(
         crate::bidi::reorder_rtl_runs(std::sync::Arc::make_mut(&mut galley));
     }
     galley
+}
+
+/// Paints single-line text at `pos` anchored by `anchor`, with automatic
+/// Unicode bidi/RTL visual reordering so Arabic never renders backwards.
+pub(crate) fn paint_text(
+    ui: &egui::Ui,
+    pos: egui::Pos2,
+    anchor: egui::Align2,
+    text: &str,
+    font: egui::FontId,
+    color: Color32,
+) -> egui::Rect {
+    let galley = button_label(ui, text, font, color);
+    let rect = anchor.anchor_size(pos, galley.size());
+    ui.painter().galley(rect.min, galley, color);
+    rect
+}
+
+/// Builds a `TextEdit::hint_text` value that preserves Arabic/RTL visual order.
+pub(crate) fn hint_text(
+    ui: &egui::Ui,
+    hint: &str,
+    font: egui::FontId,
+    color: Color32,
+) -> egui::WidgetText {
+    if hint.chars().any(crate::bidi::is_rtl) {
+        egui::WidgetText::Galley(button_label(ui, hint, font, color))
+    } else {
+        egui::RichText::new(hint).color(color).font(font).into()
+    }
 }
 
 /// A pill-shaped text button: filled for the primary action, outlined otherwise.

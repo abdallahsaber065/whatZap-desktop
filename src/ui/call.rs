@@ -235,12 +235,8 @@ fn live(
     } else {
         // Over a picture, the name and the length sit on a plate of their own,
         // as wide as they are.
-        let name =
-            ui.painter()
-                .layout_no_wrap(peer.to_owned(), theme::semibold(15.0), Color32::WHITE);
-        let line =
-            ui.painter()
-                .layout_no_wrap(status(locale, call), theme::medium(13.0), Color32::WHITE);
+        let name = theme::button_label(ui, peer, theme::semibold(15.0), Color32::WHITE);
+        let line = theme::button_label(ui, &status(locale, call), theme::medium(13.0), Color32::WHITE);
         let inner = vec2(
             name.size().x.max(line.size().x),
             name.size().y + line.size().y,
@@ -1129,9 +1125,7 @@ fn video_tile(ui: &mut egui::Ui, name: &str, texture: egui::TextureId, size: Vec
         .uv(cover_uv(size, rect.size()))
         .corner_radius(CornerRadius::same(14))
         .paint_at(ui, rect);
-    let label = ui
-        .painter()
-        .layout_no_wrap(name.to_owned(), theme::semibold(13.0), Color32::WHITE);
+    let label = theme::button_label(ui, name, theme::semibold(13.0), Color32::WHITE);
     let width = label.size().x.min(rect.width() - 36.0).max(0.0);
     let plate = Rect::from_min_size(
         egui::pos2(

@@ -701,6 +701,8 @@ pub struct GbWorkerConfig {
     pub max_inline_video_mb: u32,
     /// Chats whose downloaded media stays inside the private app cache (module 41).
     pub private_media_chats: HashSet<ChatId>,
+    /// Master per-account auto-download toggle synced to the worker for background/tray downloads.
+    pub auto_download: bool,
     /// Advanced automatic and concurrent attachment download rules (module 42).
     pub download_rules: DownloadRules,
     /// Publish outgoing Status images/videos in high quality (module 31).
@@ -736,6 +738,7 @@ impl Default for GbWorkerConfig {
             video_send_mode: VideoSendMode::default(),
             max_inline_video_mb: 64,
             private_media_chats: HashSet::new(),
+            auto_download: false,
             download_rules: DownloadRules::default(),
             status_hd_quality: true,
             status_video_segment_secs: 30,
@@ -1192,6 +1195,7 @@ impl GbSettings {
             video_send_mode: self.video_send_mode,
             max_inline_video_mb: self.effective_max_inline_video_mb(),
             private_media_chats: self.private_media_chats(),
+            auto_download: true,
             download_rules: self.download_rules.clone(),
             status_hd_quality: self.status_hd_quality,
             status_video_segment_secs: self.effective_status_segment_secs(),

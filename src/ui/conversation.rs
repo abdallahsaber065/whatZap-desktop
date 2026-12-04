@@ -301,22 +301,25 @@ fn empty(app: &mut App, ui: &mut egui::Ui) {
         theme::bold(24.0),
         palette.text,
     );
-    ui.painter().text(
+    theme::paint_text(
+        ui,
         center + vec2(0.0, 30.0),
         Align2::CENTER_CENTER,
         if app.chats.is_empty() {
             crate::i18n::gettext(app.locale, "Your chats appear on the left as they load.")
         } else {
             crate::i18n::gettext(app.locale, "Select a chat on the left.")
-        },
+        }
+        .as_ref(),
         theme::regular(14.0),
         palette.secondary,
     );
     if app.settings.show_shortcut_hints {
-        ui.painter().text(
+        theme::paint_text(
+            ui,
             center + vec2(0.0, 56.0),
             Align2::CENTER_CENTER,
-            super::keys::label(
+            &super::keys::label(
                 crate::i18n::gettext(app.locale, "Ctrl+K to search · ? for keyboard shortcuts")
                     .as_ref(),
             ),
@@ -2100,17 +2103,17 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                     .id(id)
                                     .frame(Frame::NONE)
                                     .margin(Margin::ZERO)
-                                    .hint_text(
-                                        egui::RichText::new(if app.pending.is_empty() {
+                                    .hint_text(theme::hint_text(
+                                        ui,
+                                        if app.pending.is_empty() {
                                             crate::i18n::gettext(app.locale, "Type a message")
-                                                .into_owned()
                                         } else {
                                             crate::i18n::gettext(app.locale, "Add a caption")
-                                                .into_owned()
-                                        })
-                                        .color(palette.dim)
-                                        .font(theme::regular(BODY_SIZE)),
-                                    )
+                                        }
+                                        .as_ref(),
+                                        theme::regular(BODY_SIZE),
+                                        palette.dim,
+                                    ))
                                     .font(theme::regular(BODY_SIZE))
                                     .text_color(palette.text)
                                     .desired_rows(1)
@@ -6996,13 +6999,10 @@ fn call_entry(
 ) -> Option<Rect> {
     let title = entry.title(locale);
     let detail = entry.detail(locale);
-    let title_galley =
-        ui.painter()
-            .layout_no_wrap(title.clone(), theme::medium(14.0), palette.text);
-    let detail_galley = detail.as_ref().map(|detail| {
-        ui.painter()
-            .layout_no_wrap(detail.clone(), theme::regular(12.5), palette.secondary)
-    });
+    let title_galley = theme::button_label(ui, &title, theme::medium(14.0), palette.text);
+    let detail_galley = detail
+        .as_ref()
+        .map(|detail| theme::button_label(ui, detail, theme::regular(12.5), palette.secondary));
     let detail_width = detail_galley.as_ref().map_or(0.0, |galley| galley.size().x);
     // The time follows the detail on its line, 8 points after it as after a
     // text's last line; with no detail it has that line to itself.
@@ -13589,8 +13589,9 @@ fn recording_strip(app: &mut App, ui: &mut egui::Ui) {
             let spacing = ui.spacing().item_spacing.x;
             let effect = app.settings.gb.voice_changer;
             let effect_label = crate::i18n::gettext(app.locale, effect.label());
-            let pill_galley = ui.painter().layout_no_wrap(
-                effect_label.as_ref().to_owned(),
+            let pill_galley = theme::button_label(
+                ui,
+                effect_label.as_ref(),
                 theme::medium(12.0),
                 if effect == crate::voice::VoiceEffect::None {
                     palette.secondary

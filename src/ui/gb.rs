@@ -5549,19 +5549,50 @@ fn show_history_transfer_dialog(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-fn show_downloads_dialog(app: &mut App, ui: &mut egui::Ui) {
+/// Modern icon-driven Download Manager panel embedded in Settings → Storage & files
+/// and also shown when opened from the navigation rail's active downloads indicator.
+pub(super) fn download_manager_card(ui: &mut egui::Ui, app: &mut App) {
     let locale = app.locale;
     let palette = app.palette;
+    let paused = app.settings.gb.download_rules.paused;
+    let mut master_auto = app.account().settings.auto_download;
+    let downloads = app.gb.active_downloads.clone();
 
+    // Header bar: icon + title + live status pill + Pause/Resume button
     ui.horizontal(|ui| {
+        theme::icon(
+            ui,
+            Icon::Download,
+            18.0,
+            if paused {
+                palette.warning
+            } else if master_auto {
+                palette.accent
+            } else {
+                palette.secondary
+            },
+        );
         theme::text(
             ui,
             gettext(locale, "Download manager"),
-            theme::semibold(16.0),
+            theme::semibold(15.0),
             palette.text,
         );
+        let (status_txt, status_col) = if paused {
+            (gettext(locale, "Paused"), palette.warning)
+        } else if master_auto {
+            (gettext(locale, "Active"), palette.accent)
+        } else {
+            (gettext(locale, "Manual"), palette.dim)
+        };
+        Frame::new()
+            .fill(status_col.gamma_multiply(0.16))
+            .corner_radius(CornerRadius::same(99))
+            .inner_margin(Margin::symmetric(8, 2))
+            .show(ui, |ui| {
+                theme::text(ui, status_txt.as_ref(), theme::medium(11.0), status_col);
+            });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let paused = app.settings.gb.download_rules.paused;
             let (icon, lbl) = if paused {
                 (Icon::Play, gettext(locale, "Resume downloads"))
             } else {
@@ -5573,46 +5604,109 @@ fn show_downloads_dialog(app: &mut App, ui: &mut egui::Ui) {
         });
     });
 
-    // Auto-download rules
+    ui.add_space(6.0);
+
+    // Master auto-download toggle (including background & tray)
     let mut rules_changed = false;
+    let mut settings_changed = false;
     Frame::new()
         .fill(palette.surface)
         .stroke(Stroke::new(1.0, palette.outline))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::same(10))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::same(12))
         .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 8.0;
+
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    theme::text(
+                        ui,
+                        gettext(locale, "Auto-download incoming media"),
+                        theme::semibold(13.5),
+                        palette.text,
+                    );
+                    theme::paragraph(
+                        ui,
+                        gettext(
+                            locale,
+                            "Downloads selected media types as soon as messages arrive, even in the background or tray.",
+                        ),
+                        theme::regular(11.5),
+                        palette.secondary,
+                    );
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let resp = widgets::switch(ui, &palette, &mut master_auto);
+                    theme::reveal_focus(&resp);
+                    if resp.changed() {
+                        app.account_mut().settings.auto_download = master_auto;
+                        app.account_mut().mark_settings_dirty();
+                        if master_auto {
+                            let r = &mut app.settings.gb.download_rules;
+                            if !r.auto_photos && !r.auto_audio && !r.auto_videos && !r.auto_documents
+                            {
+                                r.auto_photos = true;
+                                r.auto_audio = true;
+                                r.auto_documents = true;
+                                rules_changed = true;
+                            }
+                        }
+                        settings_changed = true;
+                    }
+                });
+            });
+
+            ui.painter().hline(
+                ui.max_rect().x_range(),
+                ui.cursor().top(),
+                Stroke::new(1.0, palette.outline),
+            );
+            ui.add_space(2.0);
+
             theme::text(
                 ui,
                 gettext(locale, "Auto-download media types"),
-                theme::medium(13.0),
-                palette.text,
+                theme::medium(12.5),
+                palette.secondary,
             );
+            // Modern icon-backed selectable toggle chips for each media category.
+            let mut toggled_non_sticker_on = false;
             ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                 let rules = &mut app.settings.gb.download_rules;
-                rules_changed |= ui
-                    .checkbox(&mut rules.auto_photos, gettext(locale, "Photos").as_ref())
-                    .changed();
-                rules_changed |= ui
-                    .checkbox(&mut rules.auto_audio, gettext(locale, "Audio").as_ref())
-                    .changed();
-                rules_changed |= ui
-                    .checkbox(&mut rules.auto_videos, gettext(locale, "Videos").as_ref())
-                    .changed();
-                rules_changed |= ui
-                    .checkbox(
-                        &mut rules.auto_documents,
-                        gettext(locale, "Documents").as_ref(),
-                    )
-                    .changed();
-                rules_changed |= ui
-                    .checkbox(
-                        &mut rules.auto_stickers,
-                        gettext(locale, "Stickers").as_ref(),
-                    )
-                    .changed();
+                let items: [(Icon, &str, &mut bool, bool); 5] = [
+                    (Icon::Image, "Photos", &mut rules.auto_photos, true),
+                    (Icon::Mic, "Audio", &mut rules.auto_audio, true),
+                    (Icon::Video, "Videos", &mut rules.auto_videos, true),
+                    (Icon::FileText, "Documents", &mut rules.auto_documents, true),
+                    (Icon::Sticker, "Stickers", &mut rules.auto_stickers, false),
+                ];
+                for (icon, key, flag, needs_master) in items {
+                    let lbl = gettext(locale, key);
+                    let active = *flag && (!needs_master || master_auto);
+                    if theme::soft_button(ui, &palette, Some(icon), lbl.as_ref(), active).clicked()
+                    {
+                        if needs_master && !master_auto {
+                            *flag = true;
+                            toggled_non_sticker_on = true;
+                        } else {
+                            *flag = !*flag;
+                        }
+                        rules_changed = true;
+                    }
+                }
             });
-            ui.add_space(4.0);
+            if toggled_non_sticker_on {
+                app.account_mut().settings.auto_download = true;
+                app.account_mut().mark_settings_dirty();
+                settings_changed = true;
+            }
+
+            ui.add_space(2.0);
             ui.horizontal(|ui| {
+                theme::icon(ui, Icon::FileText, 14.0, palette.secondary);
                 theme::text(
                     ui,
                     gettext(locale, "Max auto-download (MB):"),
@@ -5627,6 +5721,7 @@ fn show_downloads_dialog(app: &mut App, ui: &mut egui::Ui) {
                     .changed();
             });
             ui.horizontal(|ui| {
+                theme::icon(ui, Icon::Refresh, 14.0, palette.secondary);
                 theme::text(
                     ui,
                     gettext(locale, "Max concurrent downloads:"),
@@ -5641,26 +5736,42 @@ fn show_downloads_dialog(app: &mut App, ui: &mut egui::Ui) {
                     .changed();
             });
         });
+    if settings_changed {
+        app.actions.push(Action::SettingsChanged);
+    }
     if rules_changed {
         app.actions.push(Action::GbSyncSettings);
     }
 
-    ui.add_space(6.0);
-    let downloads = app.gb.active_downloads.clone();
-    theme::text(
-        ui,
-        gettext(locale, "Active downloads ({count})")
-            .replace("{count}", &downloads.len().to_string()),
-        theme::medium(13.0),
-        palette.text,
-    );
-    if downloads.is_empty() {
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        theme::icon(ui, Icon::Clock, 14.0, palette.secondary);
         theme::text(
             ui,
-            gettext(locale, "No active or queued downloads."),
-            theme::regular(12.5),
-            palette.dim,
+            gettext(locale, "Active downloads ({count})")
+                .replace("{count}", &downloads.len().to_string()),
+            theme::medium(13.0),
+            palette.text,
         );
+    });
+    ui.add_space(4.0);
+    if downloads.is_empty() {
+        Frame::new()
+            .fill(palette.surface.gamma_multiply(0.55))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::symmetric(12, 10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    theme::icon(ui, Icon::CircleCheck, 15.0, palette.dim);
+                    theme::text(
+                        ui,
+                        gettext(locale, "No active or queued downloads."),
+                        theme::regular(12.5),
+                        palette.dim,
+                    );
+                });
+            });
     } else {
         egui::ScrollArea::vertical()
             .id_salt("gb-active-downloads")
@@ -5673,13 +5784,22 @@ fn show_downloads_dialog(app: &mut App, ui: &mut egui::Ui) {
                     } else {
                         format!("{}%", item.percent.min(100))
                     };
+                    let item_icon = match item.name.as_str() {
+                        "Photo" => Icon::Image,
+                        "Video" => Icon::Video,
+                        "Audio" => Icon::Mic,
+                        "Sticker" => Icon::Sticker,
+                        _ => Icon::FileText,
+                    };
                     Frame::new()
                         .fill(palette.surface)
                         .stroke(Stroke::new(1.0, palette.outline))
-                        .corner_radius(CornerRadius::same(6))
-                        .inner_margin(Margin::same(8))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(Margin::symmetric(10, 8))
                         .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
+                                theme::icon(ui, item_icon, 16.0, palette.accent);
                                 theme::text(ui, &item.name, theme::medium(12.5), palette.text);
                                 theme::text(
                                     ui,
@@ -5690,12 +5810,13 @@ fn show_downloads_dialog(app: &mut App, ui: &mut egui::Ui) {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if theme::soft_button(
+                                        if theme::icon_button(
                                             ui,
-                                            &palette,
-                                            Some(Icon::X),
+                                            Icon::X,
+                                            14.0,
+                                            palette.secondary,
+                                            palette.danger,
                                             &gettext(locale, "Cancel"),
-                                            false,
                                         )
                                         .clicked()
                                         {
@@ -5708,16 +5829,23 @@ fn show_downloads_dialog(app: &mut App, ui: &mut egui::Ui) {
                                     },
                                 );
                             });
+                            ui.add_space(4.0);
                             ui.add(
                                 egui::ProgressBar::new((item.percent.min(100) as f32) / 100.0)
-                                    .desired_height(6.0),
+                                    .fill(palette.accent)
+                                    .desired_height(5.0),
                             );
                         });
                     ui.add_space(4.0);
                 }
             });
     }
+}
 
+fn show_downloads_dialog(app: &mut App, ui: &mut egui::Ui) {
+    let locale = app.locale;
+    let palette = app.palette;
+    download_manager_card(ui, app);
     ui.add_space(6.0);
     if theme::soft_button(ui, &palette, None, &gettext(locale, "Close"), false).clicked() {
         app.dialog = None;

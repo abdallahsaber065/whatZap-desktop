@@ -670,7 +670,8 @@ fn category_row(
             17.0,
             if selected { icon_tint } else { palette.secondary },
         );
-        ui.painter().text(
+        theme::paint_text(
+            ui,
             pos2(rect.left() + 40.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
             label,

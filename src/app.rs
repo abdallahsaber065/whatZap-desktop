@@ -2931,6 +2931,7 @@ impl App {
         // bodies paint their own over placeholders, which it leaves alone.
         ctx.add_plugin(crate::emoji::plugin());
         crate::theme::set_font(ctx, self.settings.font);
+        crate::theme::set_arabic_ui(ctx, self.locale == crate::i18n::Locale::Arabic);
         crate::theme::install(ctx);
         // Zoom stays in the settings, so egui must not change it behind the
         // app's back: the shortcuts below go through `Action::ZoomBy`.
@@ -6879,12 +6880,12 @@ impl App {
             }
         }
         // The info panel's listing keeps its own copy of the message, so a
-        // picture without a preview stops being blank once its file is there.
-        if let Ok(path) = &result
-            && let Some(listing) = self
-                .info_media
-                .as_mut()
-                .filter(|listing| listing.chat == chat)
+        // picture without a preview stops being blank once its file is there,
+        // and any failure stops spinning on the tile.
+        if let Some(listing) = self
+            .info_media
+            .as_mut()
+            .filter(|listing| listing.chat == chat)
             && let Some(row) = listing
                 .media
                 .iter_mut()
@@ -6892,8 +6893,15 @@ impl App {
                 .find(|row| row.id == id)
             && let Some(media) = row.content.media_at_mut(card)
         {
-            media.path = Some(path.clone());
-            media.state = MediaState::Idle;
+            match &result {
+                Ok(path) => {
+                    media.path = Some(path.clone());
+                    media.state = MediaState::Idle;
+                }
+                Err(error) => {
+                    media.state = MediaState::Failed(download_notice(error.clone()));
+                }
+            }
         }
         // The album can hold a message the transcript has not paged in, so its
         // item, and the viewer's own download state, are updated from here,
@@ -6951,17 +6959,12 @@ impl App {
         // Playback waits belong to the account on screen.
         let want_video = want_video && !self.events_hidden;
         let want_voice = want_voice && !self.events_hidden;
-        let applied = {
-            let Some(message) = self
-                .conversations
-                .get_mut(chat)
-                .and_then(|conversation| conversation.message_mut(id))
-            else {
-                return;
-            };
-            let Some(media) = message.content.media_at_mut(card) else {
-                return;
-            };
+        let applied = if let Some(media) = self
+            .conversations
+            .get_mut(chat)
+            .and_then(|conversation| conversation.message_mut(id))
+            .and_then(|message| message.content.media_at_mut(card))
+        {
             match result {
                 Ok(path) => {
                     media.path = Some(path.clone());
@@ -6973,6 +6976,13 @@ impl App {
                     media.state = MediaState::Failed(download_notice(error));
                     Err(())
                 }
+            }
+        } else {
+            // Message may live only in Contact/Group Info media listing (older than
+            // loaded transcript page): still complete pending preview/playback opens.
+            match result {
+                Ok(path) => Ok(path),
+                Err(_) => Err(()),
             }
         };
         match applied {
@@ -7020,6 +7030,9 @@ impl App {
                 }
             }
             Err(()) => {
+                if want_video {
+                    self.video_wanted = None;
+                }
                 if want_voice {
                     self.voice_wanted = None;
                 }
@@ -9073,6 +9086,19 @@ impl App {
                         media.state = MediaState::Downloading;
                     }
                 }
+                if let Some(listing) = self
+                    .info_media
+                    .as_mut()
+                    .filter(|listing| listing.chat == chat)
+                    && let Some(row) = listing
+                        .media
+                        .iter_mut()
+                        .chain(listing.docs.iter_mut())
+                        .find(|row| row.id == message)
+                    && let Some(media) = row.content.media_at_mut(card)
+                {
+                    media.state = MediaState::Downloading;
+                }
                 self.viewer_media_state
                     .insert(message.clone(), MediaState::Downloading);
                 self.backend.send(Command::Download {
@@ -10995,7 +11021,12 @@ impl App {
             Action::PlayVideoWhenDownloaded(message) => {
                 self.voice_chat = None;
                 self.voice_wanted = None;
-                self.video_wanted = self.open_chat.clone().map(|chat| (chat, message));
+                self.video_wanted = self
+                    .info
+                    .as_ref()
+                    .map(|info| info.chat.clone())
+                    .or_else(|| self.open_chat.clone())
+                    .map(|chat| (chat, message));
             }
             Action::OpenImageWhenDownloaded { chat, message } => {
                 self.image_wanted = Some((chat, message));
@@ -12272,6 +12303,7 @@ impl App {
             Action::SetInterfaceLanguage(choice) => {
                 self.settings.interface_language = choice;
                 self.locale = crate::i18n::resolve(choice);
+                crate::theme::set_arabic_ui(ctx, self.locale == crate::i18n::Locale::Arabic);
                 self.mark_settings_dirty();
             }
             Action::SetCustomTheme(filename) => {
@@ -12354,7 +12386,10 @@ impl App {
                 self.search_hits.clear();
                 self.mark_settings_dirty();
             }
-            Action::SettingsChanged => self.mark_settings_dirty(),
+            Action::SettingsChanged => {
+                self.mark_settings_dirty();
+                self.sync_gb_to_workers();
+            }
             Action::SetAccountPrivacy { kind, choice } => {
                 // The value lives on the phone: nothing is written without a
                 // connection and a snapshot to write against.
@@ -15112,12 +15147,17 @@ fn notification_sound(
 }
 
 impl App {
-    /// Pushes current GB privacy/media/status settings to all account workers.
+    /// Pushes current GB privacy/media/status settings and per-account
+    /// auto-download state to all account workers.
     pub fn sync_gb_to_workers(&self) {
-        let cfg = self.settings.gb.worker_config();
-        self.backend.send(Command::SetGbConfig(cfg.clone()));
+        let base = self.settings.gb.worker_config();
+        let mut active_cfg = base.clone();
+        active_cfg.auto_download = self.account().settings.auto_download;
+        self.backend.send(Command::SetGbConfig(active_cfg));
         for account in &self.accounts {
-            account.backend.send(Command::SetGbConfig(cfg.clone()));
+            let mut cfg = base.clone();
+            cfg.auto_download = account.settings.auto_download;
+            account.backend.send(Command::SetGbConfig(cfg));
         }
     }
 

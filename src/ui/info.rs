@@ -499,7 +499,7 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
             let mut submit = false;
             ui.horizontal(|ui| {
                 ui.add_space((ui.available_width() - 288.0).max(0.0) / 2.0);
-                let name_field = |ui: &mut egui::Ui, buffer: &mut String, salt: &str, hint| {
+                let name_field = |ui: &mut egui::Ui, buffer: &mut String, salt: &str, hint: &str| {
                     let format = egui::TextFormat::simple(theme::semibold(15.0), palette.text);
                     let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, _: f32| {
                         crate::bidi::layout_field(ui, text.as_str(), &format)
@@ -517,11 +517,12 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
                             ui.add(
                                 egui::TextEdit::singleline(buffer)
                                     .id(egui::Id::unique(salt))
-                                    .hint_text(
-                                        egui::RichText::new(hint)
-                                            .color(palette.dim)
-                                            .font(theme::semibold(15.0)),
-                                    )
+                                    .hint_text(theme::hint_text(
+                                        ui,
+                                        hint,
+                                        theme::semibold(15.0),
+                                        palette.dim,
+                                    ))
                                     .font(theme::semibold(15.0))
                                     .text_color(palette.text)
                                     .frame(Frame::NONE)
@@ -538,8 +539,18 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
                     );
                     field.inner
                 };
-                let first_field = name_field(ui, first, "contact-first", "First name");
-                let last_field = name_field(ui, last, "contact-last", "Surname");
+                let first_field = name_field(
+                    ui,
+                    first,
+                    "contact-first",
+                    &crate::i18n::gettext(app.locale, "First name"),
+                );
+                let last_field = name_field(
+                    ui,
+                    last,
+                    "contact-last",
+                    &crate::i18n::gettext(app.locale, "Surname"),
+                );
                 if ui.memory(|memory| memory.focused().is_none()) {
                     first_field.request_focus();
                 }
@@ -551,7 +562,7 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
                     18.0,
                     palette.secondary,
                     palette.accent,
-                    "Save name (Enter)",
+                    &crate::i18n::gettext(app.locale, "Save name (Enter)"),
                 )
                 .tab_stop(Stop::InfoControl(NAME_CHECK_STOP))
                 .clicked()
@@ -562,17 +573,82 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
             if submit && !(first.trim().is_empty() && last.trim().is_empty()) {
                 saved = Some((first.trim().to_owned(), last.trim().to_owned()));
             }
+        } else if editable {
+            let known = app
+                .contacts
+                .get(id)
+                .and_then(|contact| contact.full_name.as_deref())
+                .is_some_and(|full| !full.is_empty());
+            let edit_tip = if known {
+                crate::i18n::gettext(app.locale, "Rename")
+            } else {
+                crate::i18n::gettext(app.locale, "Add to contacts")
+            };
+            let button = 15.0 + 12.0;
+            let spacing = ui.spacing().item_spacing.x;
+            let available = ui.available_width();
+            let text_width = widgets::line(
+                ui,
+                name,
+                theme::bold(19.0),
+                palette.text,
+                (available - button - spacing).max(40.0),
+                1,
+            )
+            .size()
+            .x;
+            ui.horizontal(|ui| {
+                ui.add_space(((available - text_width - spacing - button) / 2.0).max(0.0));
+                ui.allocate_ui(vec2(text_width + 1.0, 30.0), |ui| {
+                    widgets::selectable_rich_text(ui, name, theme::bold(19.0), palette.text);
+                });
+                if theme::icon_button(
+                    ui,
+                    Icon::Pencil,
+                    15.0,
+                    palette.secondary,
+                    palette.text,
+                    edit_tip.as_ref(),
+                )
+                .tab_stop(Stop::InfoControl(PENCIL_STOP))
+                .clicked()
+                {
+                    app.actions.push(Action::EditContact {
+                        id: id.to_owned(),
+                        name: shown.name.trim_start_matches('~').to_owned(),
+                    });
+                }
+            });
         } else {
             widgets::selectable_rich_text(ui, name, theme::bold(19.0), palette.text);
         }
         let _ = super::blocking::status_pill(app, ui, id);
         if let Some(phone) = &shown.phone {
-            theme::selectable_text(
-                ui,
-                crate::util::phone(phone),
-                theme::regular(13.5),
-                palette.secondary,
-            );
+            let formatted = crate::util::phone(phone);
+            let copy_tip = crate::i18n::gettext(app.locale, "Copy number");
+            let text_w = theme::button_label(ui, &formatted, theme::regular(13.5), palette.secondary)
+                .size()
+                .x;
+            let btn_w = 14.0 + theme::ICON_BUTTON_PAD;
+            let spacing = 4.0;
+            let available = ui.available_width();
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = spacing;
+                ui.add_space(((available - text_w - spacing - btn_w) / 2.0).max(0.0));
+                theme::selectable_text(ui, formatted, theme::regular(13.5), palette.secondary);
+                if theme::icon_button(
+                    ui,
+                    Icon::Copy,
+                    14.0,
+                    palette.secondary,
+                    palette.accent,
+                    copy_tip.as_ref(),
+                )
+                .clicked()
+                {
+                    app.actions.push(Action::CopyText(format!("+{phone}")));
+                }
+            });
         }
         if saving {
             theme::text(
@@ -593,7 +669,7 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
         }
         if let Some(presence) = app.presence.get(id) {
             let status = if presence.online {
-                "online".to_owned()
+                crate::i18n::gettext(app.locale, "online").into_owned()
             } else if let Some(seen) = presence.last_seen {
                 crate::util::last_seen(app.locale, seen)
             } else {
@@ -607,9 +683,10 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
             theme::text(
                 ui,
                 if until == 0 {
-                    "Muted".to_owned()
+                    crate::i18n::gettext(app.locale, "Muted").into_owned()
                 } else {
-                    format!("Muted until {}", crate::util::chat_stamp(app.locale, until))
+                    crate::i18n::gettext(app.locale, "Muted until {time}")
+                        .replace("{time}", &crate::util::chat_stamp(app.locale, until))
                 },
                 theme::regular(12.5),
                 palette.secondary,
@@ -754,9 +831,8 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
         app.actions.push(action);
     }
     ui.add_space(4.0);
-    actions(app, ui, shown, mine, editable);
-    ui.vertical_centered(|ui| super::blocking::button(app, ui, id, Stop::InfoControl(BLOCK_STOP)));
-    super::blocking::info_block_detection(app, ui, id);
+    actions(app, ui, shown, mine);
+    super::blocking::info_block_banner(app, ui, id);
     let describing = app.group_description_edit.take().filter(|_| group_editable);
     if let Some(mut draft) = describing {
         ui.add_space(8.0);
@@ -840,6 +916,14 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
         ui.add_space(8.0);
         members(app, ui, shown, window, photo);
     }
+    if shown.has_chat && !mine {
+        ui.add_space(8.0);
+        gb_chat_controls(app, ui, shown);
+    }
+    if !shown.group && !shown.channel && !mine {
+        ui.add_space(6.0);
+        super::blocking::info_safety_card(app, ui, id, Stop::InfoControl(BLOCK_STOP));
+    }
     if shown.can_leave {
         ui.add_space(8.0);
         let leave_label = if shown.channel {
@@ -856,25 +940,24 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
             }
         });
     }
-    if shown.has_chat && !mine {
-        ui.add_space(8.0);
-        gb_chat_controls(app, ui, shown);
-    }
     if leave {
         app.actions
             .push(Action::ShowDialog(Dialog::ConfirmLeaveGroup(id.to_owned())));
     }
 }
 
-/// The actions the chat offers, as many per row as fit, centred.
-fn actions(app: &mut App, ui: &mut egui::Ui, shown: &Shown, mine: bool, editable: bool) {
+/// Compact quick-action tiles centered under the chat's identity (Rename and
+/// Copy number live inline beside the name and phone number instead).
+fn actions(app: &mut App, ui: &mut egui::Ui, shown: &Shown, mine: bool) {
     let palette = app.palette;
+    let locale = app.locale;
     let id = shown.id.as_str();
-    let mut buttons: Vec<(Icon, &str, Vec<Action>)> = Vec::new();
+    let mut buttons: Vec<(Icon, std::borrow::Cow<'static, str>, bool, Vec<Action>)> = Vec::new();
     if !shown.group && !mine {
         buttons.push((
             Icon::MessageCircle,
-            "Message",
+            crate::i18n::gettext(locale, "Message"),
+            false,
             vec![
                 Action::StartChat {
                     id: id.to_owned(),
@@ -886,39 +969,19 @@ fn actions(app: &mut App, ui: &mut egui::Ui, shown: &Shown, mine: bool, editable
             ],
         ));
     }
-    if editable {
-        let known = app
-            .contacts
-            .get(id)
-            .and_then(|contact| contact.full_name.as_deref())
-            .is_some_and(|full| !full.is_empty());
-        buttons.push((
-            Icon::User,
-            if known { "Rename" } else { "Add to contacts" },
-            vec![Action::EditContact {
-                id: id.to_owned(),
-                name: shown.name.trim_start_matches('~').to_owned(),
-            }],
-        ));
-    }
-    if let Some(phone) = &shown.phone {
-        buttons.push((
-            Icon::Copy,
-            "Copy number",
-            vec![Action::CopyText(format!("+{phone}"))],
-        ));
-    }
     if shown.has_chat {
         buttons.push(if shown.muted {
             (
                 Icon::Bell,
-                "Unmute",
+                crate::i18n::gettext(locale, "Unmute"),
+                true,
                 vec![Action::SetMuted(id.to_owned(), None)],
             )
         } else {
             (
                 Icon::BellOff,
-                "Mute",
+                crate::i18n::gettext(locale, "Mute"),
+                false,
                 vec![Action::SetMuted(id.to_owned(), Some(0))],
             )
         });
@@ -928,56 +991,93 @@ fn actions(app: &mut App, ui: &mut egui::Ui, shown: &Shown, mine: bool, editable
             } else {
                 Icon::Pin
             },
-            if shown.pinned { "Unpin" } else { "Pin" },
+            if shown.pinned {
+                crate::i18n::gettext(locale, "Unpin")
+            } else {
+                crate::i18n::gettext(locale, "Pin")
+            },
+            shown.pinned,
             vec![Action::SetPinned(id.to_owned(), !shown.pinned)],
         ));
         buttons.push((
             Icon::Archive,
             if shown.archived {
-                "Unarchive"
+                crate::i18n::gettext(locale, "Unarchive")
             } else {
-                "Archive"
+                crate::i18n::gettext(locale, "Archive")
             },
+            shown.archived,
             vec![
                 Action::SetArchived(id.to_owned(), !shown.archived),
                 Action::CloseInfo,
             ],
         ));
     }
-    let spacing = ui.spacing().item_spacing.x;
-    let available = ui.available_width();
-    let mut fired: Option<Vec<Action>> = None;
-    let mut start = 0;
-    while start < buttons.len() {
-        // Fit and center as many buttons as each row allows.
-        let mut end = start;
-        let mut total = 0.0;
-        while end < buttons.len() {
-            let width = theme::soft_button_width(ui, buttons[end].1, true);
-            let grown = if end == start {
-                width
-            } else {
-                total + spacing + width
-            };
-            if end > start && grown > available {
-                break;
-            }
-            total = grown;
-            end += 1;
-        }
-        ui.horizontal(|ui| {
-            ui.add_space((available - total).max(0.0) / 2.0);
-            for (index, (icon, label, actions)) in buttons[start..end].iter().enumerate() {
-                if theme::soft_button(ui, &palette, Some(*icon), label, false)
-                    .tab_stop(Stop::InfoControl(ACTION_STOP + (start + index) as u8))
-                    .clicked()
-                {
-                    fired = Some(actions.clone());
-                }
-            }
-        });
-        start = end;
+    if buttons.is_empty() {
+        return;
     }
+    let spacing = 8.0;
+    let available = ui.available_width();
+    let tile_w = ((available - spacing * (buttons.len().saturating_sub(1) as f32))
+        / buttons.len() as f32)
+        .clamp(68.0, 96.0);
+    let tile_h = 54.0;
+    let row_w = tile_w * buttons.len() as f32 + spacing * (buttons.len().saturating_sub(1) as f32);
+    let mut fired: Option<Vec<Action>> = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = spacing;
+        ui.add_space(((available - row_w) / 2.0).max(0.0));
+        for (index, (icon, label, active, actions)) in buttons.iter().enumerate() {
+            let (rect, response) = ui.allocate_exact_size(vec2(tile_w, tile_h), Sense::click());
+            let response = response.tab_stop(Stop::InfoControl(ACTION_STOP + index as u8));
+            theme::reveal_focus(&response);
+            theme::focus_outline(ui, response.id, rect, 10.0);
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::Button, true, *active, label.as_ref())
+            });
+            if ui.is_rect_visible(rect) {
+                let fill = if *active {
+                    palette.accent.gamma_multiply(0.16)
+                } else if response.hovered() {
+                    palette.surface_hover
+                } else {
+                    palette.surface
+                };
+                ui.painter()
+                    .rect_filled(rect, CornerRadius::same(10), fill);
+                let stroke = if *active || response.hovered() {
+                    palette.accent.gamma_multiply(0.45)
+                } else {
+                    palette.outline
+                };
+                ui.painter().rect_stroke(
+                    rect,
+                    CornerRadius::same(10),
+                    Stroke::new(1.0, stroke),
+                    egui::StrokeKind::Inside,
+                );
+                let icon_rect = Rect::from_center_size(
+                    pos2(rect.center().x, rect.top() + 19.0),
+                    Vec2::splat(18.0),
+                );
+                theme::paint_icon(ui, *icon, icon_rect, 17.0, palette.accent);
+                theme::paint_text(
+                    ui,
+                    pos2(rect.center().x, rect.bottom() - 14.0),
+                    Align2::CENTER_CENTER,
+                    label.as_ref(),
+                    theme::medium(11.5),
+                    if *active { palette.accent } else { palette.text },
+                );
+            }
+            if response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                fired = Some(actions.clone());
+            }
+        }
+    });
     if let Some(actions) = fired {
         app.actions.extend(actions);
     }
@@ -1549,17 +1649,17 @@ fn members(app: &mut App, ui: &mut egui::Ui, shown: &Shown, window: f32, _photo:
 
     let mut chosen: Option<(String, crate::group_admin::MemberChange)> = None;
     let mut toggled_selection: Option<String> = None;
-    // Give the group members list generous room (especially in full-view mode)
-    // while keeping virtualized scrolling smooth for thousand-member groups.
-    let row_height = 38.0;
+    // Give the group members list generous preview height even in docked mode
+    // before needing to expand, while keeping virtualized scrolling smooth.
+    let row_height = 34.0;
     let max_rows = if app.settings.info_full_view {
-        24.0
+        32.0
     } else {
-        16.0
+        22.0
     };
-    let rows = ((window * 0.62) / row_height)
+    let rows = ((window * 0.78) / row_height)
         .floor()
-        .clamp(6.0, max_rows);
+        .clamp(10.0, max_rows);
     let mut open = None;
     // `show_rows` reads the spacing from outside its closure.
     ui.spacing_mut().item_spacing.y = 0.0;
@@ -2056,7 +2156,8 @@ fn media_row(app: &mut App, ui: &mut egui::Ui, chat: &str, overlay: bool) {
             ui.painter()
                 .rect_filled(rect.expand2(vec2(6.0, 0.0)), 6.0, palette.surface_hover);
         }
-        ui.painter().text(
+        theme::paint_text(
+            ui,
             pos2(rect.left(), rect.center().y),
             Align2::LEFT_CENTER,
             &title,
@@ -2075,10 +2176,11 @@ fn media_row(app: &mut App, ui: &mut egui::Ui, chat: &str, overlay: bool) {
             } else {
                 count.to_string()
             };
-            ui.painter().text(
+            theme::paint_text(
+                ui,
                 pos2(chevron.left() - 2.0, rect.center().y),
                 Align2::RIGHT_CENTER,
-                count,
+                &count,
                 theme::regular(13.0),
                 palette.dim,
             );
@@ -2316,8 +2418,10 @@ fn media_grid(
         });
 }
 
-/// One square picture or video: its preview cropped to the square, with a
-/// play mark and the length on a video. Clicking it goes to the message.
+/// One square picture or video: renders full downloaded resolution when
+/// available (falling back to the archived preview), opens directly in the
+/// lightbox / video player on click (auto-downloading first if needed), and
+/// offers "Go to message" on right-click.
 fn media_cell(
     app: &mut App,
     ui: &mut egui::Ui,
@@ -2328,6 +2432,7 @@ fn media_cell(
     overlay: bool,
 ) {
     let palette = app.palette;
+    let locale = app.locale;
     let hidden_masked = app
         .settings
         .gb
@@ -2342,7 +2447,7 @@ fn media_cell(
             egui::WidgetInfo::labeled(
                 egui::Role::Button,
                 true,
-                crate::i18n::gettext(app.locale, "Hidden media, click to reveal"),
+                crate::i18n::gettext(locale, "Hidden media, click to reveal"),
             )
         });
         if ui.is_rect_visible(rect) {
@@ -2360,10 +2465,11 @@ fn media_cell(
             };
             theme::paint_icon(ui, Icon::EyeOff, icon_rect, 18.0, palette.secondary);
             if rect.height() >= 60.0 {
-                ui.painter().text(
+                theme::paint_text(
+                    ui,
                     rect.center() + vec2(0.0, 14.0),
                     Align2::CENTER_CENTER,
-                    crate::i18n::gettext(app.locale, "Hidden"),
+                    crate::i18n::gettext(locale, "Hidden").as_ref(),
                     theme::regular(11.0),
                     palette.secondary,
                 );
@@ -2374,7 +2480,7 @@ fn media_cell(
             }
         }
         if response
-            .on_hover_text(crate::i18n::gettext(app.locale, "Click to reveal").as_ref())
+            .on_hover_text(crate::i18n::gettext(locale, "Click to reveal").as_ref())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
         {
@@ -2390,12 +2496,45 @@ fn media_cell(
         Content::Video { seconds, .. } => *seconds,
         _ => None,
     };
-    let stamp = crate::util::chat_stamp(app.locale, message.timestamp);
+    let media_ref = message.content.media();
+    let local_path = media_ref
+        .and_then(|media| media.path.as_ref())
+        .filter(|path| path.is_file())
+        .cloned();
+    let is_downloading = media_ref
+        .is_some_and(|media| matches!(media.state, crate::model::MediaState::Downloading));
+
+    // When auto-download allows photos, sharpen visible undownloaded photo tiles
+    // automatically instead of leaving them as blurry 32px previews.
+    if !video
+        && local_path.is_none()
+        && !is_downloading
+        && ui.is_rect_visible(rect)
+        && let Some(media) = media_ref
+        && matches!(media.state, crate::model::MediaState::Idle)
+        && !media.view_once
+        && app.is_connected()
+        && app.settings.gb.download_rules.allows_auto(
+            app.account().settings.auto_download,
+            &message.chat,
+            crate::gb::DownloadMediaKind::Photo,
+            media.size,
+        )
+    {
+        app.actions.push(Action::Download {
+            chat: message.chat.clone(),
+            message: message.id.clone(),
+            card: None,
+            manual: false,
+        });
+    }
+
+    let stamp = crate::util::chat_stamp(locale, message.timestamp);
     response.widget_info(|| {
         let what = if video {
-            crate::i18n::gettext(app.locale, "Video")
+            crate::i18n::gettext(locale, "Video")
         } else {
-            crate::i18n::gettext(app.locale, "Photo")
+            crate::i18n::gettext(locale, "Photo")
         };
         egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{what}, {stamp}"))
     });
@@ -2405,11 +2544,31 @@ fn media_cell(
             let icon = if video { Icon::Video } else { Icon::Image };
             theme::paint_icon(ui, icon, rect, 22.0, palette.dim);
         }
-        if video {
+        if is_downloading {
+            let disc = Rect::from_center_size(rect.center(), Vec2::splat(30.0));
+            ui.painter()
+                .circle_filled(disc.center(), 15.0, Color32::from_black_alpha(150));
+            let frac = app
+                .download_progress
+                .get(&message.chat)
+                .and_then(|map| map.get(&message.id))
+                .map(|pct| f32::from(*pct) / 100.0);
+            theme::paint_progress(ui, disc, 18.0, frac, Color32::WHITE);
+        } else if video {
             let disc = Rect::from_center_size(rect.center(), Vec2::splat(30.0));
             ui.painter()
                 .circle_filled(disc.center(), 15.0, Color32::from_black_alpha(140));
-            theme::paint_icon(ui, Icon::Play, disc, 14.0, Color32::WHITE);
+            theme::paint_icon(
+                ui,
+                if local_path.is_some() {
+                    Icon::Play
+                } else {
+                    Icon::Download
+                },
+                disc,
+                14.0,
+                Color32::WHITE,
+            );
             if let Some(seconds) = seconds {
                 let galley = ui.painter().layout_no_wrap(
                     crate::util::duration(seconds),
@@ -2425,36 +2584,113 @@ fn media_cell(
                     .rect_filled(label, 3.0, Color32::from_black_alpha(140));
                 ui.painter().galley(label.min + pad, galley, Color32::WHITE);
             }
+        } else if local_path.is_none() {
+            // Subtle badge on undownloaded photos so users know one click fetches full HD.
+            let badge = Rect::from_center_size(
+                pos2(rect.right() - 14.0, rect.bottom() - 14.0),
+                Vec2::splat(20.0),
+            );
+            ui.painter()
+                .circle_filled(badge.center(), 10.0, Color32::from_black_alpha(140));
+            theme::paint_icon(ui, Icon::Download, badge, 11.0, Color32::WHITE);
         }
         if response.hovered() {
             ui.painter()
                 .rect_filled(rect, 6.0, Color32::from_white_alpha(24));
         }
     }
-    if response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
-    {
-        go_to(app, message, overlay);
+
+    let open_media = |app: &mut App| {
+        if video {
+            if let Some(path) = local_path.clone() {
+                app.actions.push(Action::ExpandVideo {
+                    message: message.id.clone(),
+                    path,
+                });
+            } else {
+                app.actions
+                    .push(Action::PlayVideoWhenDownloaded(message.id.clone()));
+                app.actions.push(Action::Download {
+                    chat: message.chat.clone(),
+                    message: message.id.clone(),
+                    card: None,
+                    manual: true,
+                });
+            }
+        } else if let Some(path) = local_path.clone() {
+            app.actions.push(Action::PreviewImage {
+                path,
+                chat: message.chat.clone(),
+                message: message.id.clone(),
+                card: None,
+            });
+        } else {
+            app.actions.push(Action::OpenImageWhenDownloaded {
+                chat: message.chat.clone(),
+                message: message.id.clone(),
+            });
+            app.actions.push(Action::Download {
+                chat: message.chat.clone(),
+                message: message.id.clone(),
+                card: None,
+                manual: true,
+            });
+        }
+    };
+
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if response.clicked() {
+        open_media(app);
     }
+
+    let open_lbl = if local_path.is_some() {
+        crate::i18n::gettext(locale, "Open")
+    } else {
+        crate::i18n::gettext(locale, "Download and open")
+    };
+    let goto_lbl = crate::i18n::gettext(locale, "Go to message");
+    egui::Popup::context_menu(&response)
+        .width(widgets::menu_width(
+            ui,
+            &[open_lbl.as_ref(), goto_lbl.as_ref()],
+            true,
+        ))
+        .frame(widgets::menu_frame(&palette))
+        .show(|ui| {
+            if widgets::menu_item(
+                ui,
+                &palette,
+                Some(if local_path.is_some() {
+                    Icon::Maximize
+                } else {
+                    Icon::Download
+                }),
+                open_lbl.as_ref(),
+            ) {
+                open_media(app);
+            }
+            if widgets::menu_item(ui, &palette, Some(Icon::MessageCircle), goto_lbl.as_ref()) {
+                go_to(app, message, overlay);
+            }
+        });
 }
 
-/// Goes to a listed message. Over a narrow chat the panel would hide it,
-/// so the panel closes, as the search pane folds.
+/// Goes to a listed message. Over a narrow chat or full-view info panel the
+/// panel would hide the message, so close the info view first.
 fn go_to(app: &mut App, message: &Message, overlay: bool) {
     app.actions.push(Action::OpenMessage {
         chat: message.chat.clone(),
         message: message.id.clone(),
     });
-    if overlay {
+    if overlay || app.settings.info_full_view {
         app.actions.push(Action::CloseInfo);
     }
 }
 
 /// Paints the message's preview cropped to fill `rect`, and reports whether
-/// there was one. The archived JPEG preview needs no download; a downloaded
-/// picture without one goes through egui's file loader, as in the bubble. A
-/// video without one keeps its placeholder: its file is not a picture.
+/// there was one. Prefers the full downloaded image file when present on disk
+/// so Contact/Group Info shows crisp previews instead of blurry 32px stubs;
+/// falls back to the archived JPEG preview until the full file is downloaded.
 fn thumbnail(
     ui: &egui::Ui,
     palette: &theme::Palette,
@@ -2462,14 +2698,16 @@ fn thumbnail(
     message: &Message,
     uri: Option<&str>,
 ) -> bool {
-    let image = match (&message.thumbnail, uri, &message.content) {
-        (Some(bytes), Some(uri), _) => {
-            crate::image_cache::include(ui.ctx(), uri, bytes);
-            egui::Image::new(uri.to_owned())
-        }
-        (_, _, Content::Image { media, .. }) if media.path.is_some() => {
+    let image = match (&message.content, &message.thumbnail, uri) {
+        (Content::Image { media, .. }, _, _)
+            if media.path.as_deref().is_some_and(std::path::Path::is_file) =>
+        {
             let path = media.path.as_deref().expect("checked");
             widgets::file_image(ui, path)
+        }
+        (_, Some(bytes), Some(uri)) => {
+            crate::image_cache::include(ui.ctx(), uri, bytes);
+            egui::Image::new(uri.to_owned())
         }
         _ => return false,
     };
@@ -2528,7 +2766,8 @@ fn docs_list(app: &mut App, ui: &mut egui::Ui, listing: &ChatMedia, overlay: boo
                         (3, "Archives"),
                         (4, "Other"),
                     ] {
-                        if widgets::chip_button(ui, &palette, label, active_filter == idx)
+                        let shown = crate::i18n::gettext(app.locale, label);
+                        if widgets::chip_button(ui, &palette, shown.as_ref(), active_filter == idx)
                             .clicked()
                         {
                             active_filter = idx;
@@ -2612,7 +2851,9 @@ fn docs_list(app: &mut App, ui: &mut egui::Ui, listing: &ChatMedia, overlay: boo
                         Sense::click(),
                     )
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text("Jump to message in chat");
+                    .on_hover_text(
+                        crate::i18n::gettext(app.locale, "Jump to message in chat").as_ref(),
+                    );
 
                 if ui.is_rect_visible(rect) {
                     if response.hovered() {

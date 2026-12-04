@@ -254,7 +254,7 @@ pub fn sidebar(app: &mut App, ui: &mut egui::Ui) {
                         18.0,
                         palette.secondary,
                         palette.text,
-                        "Back to chats (Esc)",
+                        &crate::i18n::gettext(locale, "Back to chats (Esc)"),
                     )
                     .clicked()
                     {
@@ -276,16 +276,18 @@ pub fn sidebar(app: &mut App, ui: &mut egui::Ui) {
                     .me
                     .as_deref()
                     .map(|jid| jid.split('@').next().unwrap_or(jid));
+                let default_account = crate::i18n::gettext(locale, "WhatsApp Account");
                 let my_name = app
                     .me_name
                     .as_deref()
                     .filter(|s| !s.trim().is_empty())
                     .or(my_phone)
-                    .unwrap_or("WhatsApp Account")
+                    .unwrap_or(default_account.as_ref())
                     .to_owned();
+                let default_sub = crate::i18n::gettext(locale, "Linked personal account");
                 let my_sub = my_phone
                     .filter(|p| *p != my_name.as_str())
-                    .unwrap_or("Linked personal account")
+                    .unwrap_or(default_sub.as_ref())
                     .to_owned();
                 let profile_resp = Frame::new()
                     .fill(palette.surface)
@@ -379,7 +381,7 @@ pub fn sidebar(app: &mut App, ui: &mut egui::Ui) {
                                 title.paint(ui, pos2(text_left, rect.top() + 8.0), palette.text);
                                 let sub = widgets::line(
                                     ui,
-                                    tab.subtitle(),
+                                    crate::i18n::gettext(locale, tab.subtitle()).as_ref(),
                                     theme::regular(11.5),
                                     palette.dim,
                                     text_w,
@@ -476,7 +478,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 20.0,
                                 palette.secondary,
                                 palette.text,
-                                "Back (Esc)",
+                                &crate::i18n::gettext(locale, "Back (Esc)"),
                             )
                             .clicked()
                         {
@@ -494,7 +496,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         } else {
                             theme::text(
                                 ui,
-                                format!("Search results for “{}”", app.settings_search.trim()),
+                                crate::i18n::gettext(locale, "Search results for “{query}”")
+                                    .replace("{query}", app.settings_search.trim()),
                                 theme::bold(20.0),
                                 palette.text,
                             );
@@ -504,7 +507,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         ui.add_space(2.0);
                         theme::text(
                             ui,
-                            app.settings_tab.subtitle(),
+                            crate::i18n::gettext(locale, app.settings_tab.subtitle()),
                             theme::regular(13.0),
                             palette.secondary,
                         );
@@ -700,7 +703,7 @@ fn sections(app: &App) -> Vec<Section> {
         translated(locale, "Download files automatically"),
         translated(
             locale,
-            "Files up to 64 MiB download as they come into view.",
+            "Downloads eligible files automatically as messages arrive, including in the background.",
         ),
         |settings| &mut settings.auto_download,
     );
@@ -880,7 +883,12 @@ fn sections(app: &App) -> Vec<Section> {
                             .font(theme::regular(13.0))
                             .text_color(palette.text)
                             .desired_width(240.0)
-                            .hint_text(gettext(locale, "Secret code"))
+                            .hint_text(theme::hint_text(
+                                ui,
+                                gettext(locale, "Secret code").as_ref(),
+                                theme::regular(13.0),
+                                palette.dim,
+                            ))
                             .password(true),
                     );
                     if resp.changed() {
@@ -1352,6 +1360,19 @@ fn sections(app: &App) -> Vec<Section> {
     );
     files.block(
         vec![
+            translated(locale, "Download manager"),
+            translated(locale, "Auto-download incoming media"),
+            translated(locale, "Auto-download media types"),
+            translated(locale, "Photos"),
+            translated(locale, "Audio"),
+            translated(locale, "Videos"),
+            translated(locale, "Documents"),
+            translated(locale, "Stickers"),
+        ],
+        super::gb::download_manager_card,
+    );
+    files.block(
+        vec![
             translated(locale, "Storage used"),
             translated(locale, "Media cache"),
             translated(locale, "Images"),
@@ -1627,7 +1648,12 @@ fn app_lock_form(ui: &mut egui::Ui, app: &mut App) {
                     egui::TextEdit::singleline(&mut form.current)
                         .id(id)
                         .password(true)
-                        .hint_text(gettext(locale, "Current password"))
+                        .hint_text(theme::hint_text(
+                            ui,
+                            gettext(locale, "Current password").as_ref(),
+                            theme::regular(13.0),
+                            palette.dim,
+                        ))
                         .font(theme::regular(13.0))
                         .desired_width(320.0_f32.min(ui.available_width())),
                 );
@@ -1725,7 +1751,12 @@ fn app_lock_form(ui: &mut egui::Ui, app: &mut App) {
                         egui::TextEdit::singleline(text)
                             .id(id)
                             .password(true)
-                            .hint_text(hint)
+                            .hint_text(theme::hint_text(
+                                ui,
+                                &hint,
+                                theme::regular(13.0),
+                                palette.dim,
+                            ))
                             .font(theme::regular(13.0))
                             .desired_width(320.0_f32.min(ui.available_width())),
                     );
@@ -2150,10 +2181,11 @@ pub fn wallpaper_show(app: &mut App, ui: &mut egui::Ui) {
                         vec2(preview_width, HEADER_HEIGHT),
                     );
                     ui.painter().rect_filled(header, 0.0, palette.panel);
-                    ui.painter().text(
+                    theme::paint_text(
+                        ui,
                         header.center(),
                         egui::Align2::CENTER_CENTER,
-                        "Wallpaper preview",
+                        crate::i18n::gettext(app.locale, "Wallpaper preview").as_ref(),
                         theme::bold(18.0),
                         palette.text,
                     );

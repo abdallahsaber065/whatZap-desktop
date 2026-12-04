@@ -531,7 +531,8 @@ fn month_grid(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
     let left = rect.left();
     let top = rect.top() + head + 4.0;
     for (offset, name) in util::weekday_headings(app.locale).iter().enumerate() {
-        ui.painter().text(
+        theme::paint_text(
+            ui,
             pos2(
                 left + CELL * offset as f32 + CELL / 2.0,
                 rect.top() + head / 2.0,
@@ -697,7 +698,8 @@ fn hit_row(
         }
         let left = rect.left() + 16.0;
         let right = rect.right() - 16.0;
-        ui.painter().text(
+        theme::paint_text(
+            ui,
             pos2(left, rect.top() + 10.0),
             Align2::LEFT_TOP,
             &stamp,

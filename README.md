@@ -1,70 +1,67 @@
 <p align="center">
-  <img src="docs/assets/images/logo.svg" alt="WhatZap Desktop logo" width="96" height="96">
+  <img src="docs/assets/images/logo.svg" alt="WhatZap Desktop logo" width="88" height="88">
 </p>
 
 <h1 align="center">WhatZap Desktop</h1>
 
 <p align="center">
-  A fast, native WhatsApp desktop client built in Rust — designed to match the official WhatsApp Desktop look, organization, and everyday flow as closely as possible, paired with native speed, low memory usage, a built-in PDF viewer, and optional power-user privacy tools.
+  <strong>Native WhatsApp, aligned with the official desktop experience.</strong><br>
+  A lightweight Rust WhatsApp client for Windows, Linux, and macOS — built to match the official WhatsApp Desktop layout and flow without a browser engine.
 </p>
 
 <p align="center">
-  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Built_with-Rust-21C063?style=flat-square" alt="Built with Rust"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-161717?style=flat-square" alt="MIT license"></a>
-  <a href="https://github.com/abdallahsaber065/zapfast-plus/releases"><img src="https://img.shields.io/github/v/release/abdallahsaber065/zapfast-plus?style=flat-square&color=21C063" alt="Latest release"></a>
+  <a href="https://github.com/abdallahsaber065/zapfast-plus/releases"><strong>Download</strong></a> ·
+  <a href="#your-chats-on-your-desktop">Features</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#link-your-phone">Link your phone</a> ·
+  <a href="#credits">Credits</a>
 </p>
 
----
+<p align="center">
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Built_with-Rust-21C063" alt="Built with Rust"></a>
+  <a href="https://github.com/abdallahsaber065/zapfast-plus/releases"><img src="https://img.shields.io/badge/Windows_%C2%B7_Linux_%C2%B7_macOS-24292f" alt="Windows, Linux, and macOS"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-21C063" alt="MIT license"></a>
+</p>
 
-## Philosophy & Goal
+WhatZap Desktop is a native WhatsApp client written in Rust with
+[egui](https://www.egui.rs) and [fastframe](https://fastframe.dev). It links to
+your phone as a companion device through
+[whatsapp-rust](https://github.com/oxidezap/whatsapp-rust) with zero Electron
+or embedded browser engine — combining native speed and low memory usage with a
+clean, official WhatsApp Desktop interface.
 
-Official WhatsApp Desktop feels great to navigate, but web-wrapper desktop apps can be heavy on RAM and CPU. **WhatZap Desktop** aims to give you the **familiar official WhatsApp Desktop layout, Modern Dark theme, 2-pane Settings/Status/Files organization, and smooth UX**, while running as a **100% native Rust application** built on [egui](https://www.egui.rs), [fastframe](https://fastframe.dev), and [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust) — with zero Electron or embedded browser engine.
+It tracks core protocol and engine updates from upstream
+[crmne/zapfast](https://github.com/crmne/zapfast) and retains optional privacy,
+media, and productivity tools adapted from
+[lucasapolinarioo/zapfast-plus](https://github.com/lucasapolinarioo/zapfast-plus).
 
-It tracks core protocol and engine improvements from upstream [crmne/zapfast](https://github.com/crmne/zapfast) and retains the best privacy, media, and productivity tools originally introduced by [lucasapolinarioo/zapfast-plus](https://github.com/lucasapolinarioo/zapfast-plus), organized cleanly out of the way so the main interface stays calm and clutter-free.
+The interface is available in **17 languages** (`en`, `ar`, `de`, `es`, `fr`,
+`id`, `it`, `jv`, `nl`, `pl`, `pt-BR`, `pt-PT`, `ru`, `su`, `tr`, `zh-Hans`,
+`zh-Hant`) with full Unicode RTL/bidi shaping.
 
 > **Disclaimer**: WhatZap Desktop is an independent, unofficial client and is not affiliated with WhatsApp LLC, Meta, or upstream ZapFast.
 
----
+## Your chats, on your desktop
 
-## Key Features
+| Feature | What you can do |
+|---|---|
+| **Messages** | Send formatted text, replies, edits, reactions, forwards, pictures, files, stickers, GIFs, polls, and voice messages. |
+| **Media in the chat** | Play voice messages, videos, round video messages, GIFs, and animated stickers in place, with automatic background/tray downloads respecting your rules. |
+| **Files & built-in PDF viewer** | Browse shared files across chats in a dedicated 2-pane **Files** overview and read PDFs natively via pure-Rust `hayro` (zoom, thumbnails, TOC, `Ctrl+F` search & highlights, text selection, copy, print, password unlock), plus quick text/code and ZIP previews. |
+| **Status** | Browse and view Status updates in a seamless 2-pane layout in place of the chat list, with quick reactions, direct replies, downloads, and HD publishing. |
+| **Your history** | Keep your chats in an encrypted SQLCipher archive on this computer, fetch older messages from your phone as you scroll, create local encrypted backups, and export chat history as text or ZIP. |
+| **Several numbers** | Link more than one WhatsApp number and switch between them in one window. |
+| **Desktop controls** | Navigate with the official-style rail, 2-pane tabbed Settings, docked or full-width Contact/Group Info, keyboard shortcuts, and system tray notifications. |
+| **Themes** | Default official-style Modern Dark theme plus Classic Dark, Light, System, AMOLED Crimson, Messages, and custom JSON palettes. |
+| **Privacy & optional tools** | App Lock & Locked Chats (Password, PIN, Pattern), optional privacy controls (Ghost mode, per-chat overrides, call blocker, anti-delete, view-once preservation), scheduled messages, inline translation, and audio/video Sticker Maker. |
+| **Signed updates** | Check for updates manually or automatically from **Settings → Help & about**, track downloads in-app or in the background, and verify releases via Ed25519 signatures. |
 
-### Official-Style Interface & Organization
-- **Modern Dark default theme**: Neutral charcoal surfaces (`#161717` / `#242626`) with emerald accents (`#21C063`) and WCAG AA contrast — plus Classic Dark, Light, System, AMOLED Crimson, Messages, and custom themes.
-- **Clean Navigation Rail**: `Chats` (unread badge), `Calls`, `Status` (unseen dot), and `Files` on top; compact `Plus privacy & tools` popover, `Starred`, `Archived`, `Locked`, `Settings`, and your profile avatar at the bottom.
-- **2-Pane Tabbed Settings**: Category tabs (`General`, `Account`, `Privacy`, `Chats`, `Notifications`, `Storage & files`, `Keyboard shortcuts`, `Plus tools`, `Help & about`) open in place of the chat list with live cross-tab search.
-- **Seamless 2-Pane Status**: Browse **My status**, **RECENT**, and **VIEWED** status updates in place of the chat list with an in-pane story viewer, anonymous viewing, quick reactions, direct replies, one-click downloads, and HD photo/video publishing.
-- **Flexible Contact & Group Info**: Dock beside the chat or click **Expand to full view** to open Contact/Group Info full-width with generous space for large member lists, role filters, and media/links/docs tabs.
-- **Streamlined Message Context Menu**: All standard WhatsApp actions (`Reply`, `Reply privately`, `Copy`, `Forward`, `Star`, `Pin`, `Edit`, `Select`, `Message info`, `Delete`) right at the top level, with advanced tools neatly tucked under **More actions ▸**.
+## Install
 
-### Files Overview & Pure-Rust Built-In PDF Viewer
-- **Global Files Overview**: Dedicated 2-pane `Files` view across all unlocked chats with Grid (page-1 previews) and List layouts, search, category filters (`PDF`, `Documents`, `Spreadsheets`, `Presentations`, `Archives`, `Code & text`, `Downloaded`), and sorting.
-- **Browser-Style Native PDF Viewer** (powered by pure-Rust `hayro`, zero external DLLs):
-  - Continuous & single-page scrolling, smooth zoom (`Ctrl+Scroll`, Fit Width, Fit Page), 90° rotation, and night-reading paper tint
-  - Collapsible **Pages** thumbnails & **Contents** (table of contents) sidebar
-  - Live `Ctrl+F` search with exact word highlighting, active-match focus scrolling, and `Enter` / `F3` navigation
-  - Reading-order text selection (drag or double-click a word), `Ctrl+C` / right-click Copy, `Ctrl+A` select all on page, clickable links, password-protected PDF unlock, **Print**, **Save As**, and **Open externally**
-  - Built-in read-only previews for plain text/code files and ZIP archives
-  - Automatic page-1 JPEG thumbnail & page count generation when sending PDFs
-
-### Localization & RTL Support
-- Pure **English** default with full **Arabic (`العربية`)** localization and automatic Unicode bidi/RTL shaping across settings, menus, chats, status, files, and dialogs.
-- Also includes community catalogs for Chinese (Simplified & Traditional), Dutch, French, German, Indonesian, Italian, Javanese, Polish, Portuguese (Brazil & Portugal), Russian, Spanish, Sundanese, and Turkish.
-
-### Privacy, Productivity & Media Tools (Optional)
-- **Privacy**: Ghost mode, freeze last seen, hide second tick, anti-delete messages & statuses, view-once preservation, anonymous status viewing, privacy blur (`Ctrl+Shift+B`), per-chat privacy overrides, internal Do Not Disturb, call blocker, and Password / PIN / Pattern App Lock & Locked Chats.
-- **Productivity & Media**: Scheduled messages, message reminders, inline translation, quick `/shortcut` templates, audio/video Sticker Maker, native in-app video playback with optional FFmpeg transcoding, SQLCipher-safe backups (`.zfbackup`), and multi-account switching.
-- **Signed Auto-Updater**: Manual **Check for updates** in **Settings → Help & about**, live download spinner & progress bar (with background download tracking on the rail), and Ed25519 signature verification (`checksums.txt.sig` verified against `assets/update-public-key.hex`).
-
----
-
-## Download & Installation
-
-- **Windows x64 (MSI Installer & Portable ZIP)**: Download the latest signed release from the [Releases page](https://github.com/abdallahsaber065/zapfast-plus/releases).
-- **Build from source** (Windows / Linux / macOS — requires Rust `1.98+`, edition `2024`, `cmake`):
-
-```sh
-cargo build --release --locked
-```
+| Platform | Installation |
+|---|---|
+| **Windows (x64)** | Download the signed `.msi` installer or portable `.zip` from the [Releases page](https://github.com/abdallahsaber065/zapfast-plus/releases). |
+| **Linux / macOS / From source** | Requires Rust `1.98+` (edition `2024`) and `cmake`. Build with `cargo build --release --locked`. |
 
 To preview the interface without linking an account:
 
@@ -72,30 +69,32 @@ To preview the interface without linking an account:
 cargo run --features demo -- --demo
 ```
 
----
+## Link your phone
 
-## Network & Privacy Transparency
+1. Open WhatZap Desktop. It shows a QR code.
+2. On your phone, open WhatsApp, then **Settings**, **Linked devices**,
+   **Link a device**, and scan the code — or click **Link with phone number**
+   and enter the eight-character code on your phone.
+3. Your recent chats arrive from the phone. Older messages follow as you scroll up.
 
-Every outbound network connection maps directly to a user-facing feature (no telemetry, no hosted backend, no third-party analytics):
+The link survives restarts, and your phone does not need to stay online to read
+what has already been stored locally.
 
-- **WhatsApp servers** (`whatsapp-rust`): messaging, calls, media, and status traffic.
-- **GitHub Releases** (`github.com/abdallahsaber065/zapfast-plus`): update checks and Ed25519-signed release downloads.
-- **FFmpeg** (only if missing locally and explicitly confirmed by the user): pinned release tags verified against SHA-256 digests.
-- **Google Translate** (only when you click **Translate message**), **GIPHY** (GIF search), **jsDelivr CDN** (optional downloadable emoji packs), and **Signal CDN** (importing `signal.art` sticker packs).
+## Network transparency
 
----
+Every outbound connection maps directly to a user-facing feature (no telemetry or hosted backend):
 
-## Credits & Contributors
+- **WhatsApp servers** (`whatsapp-rust`): messaging, calls, media, and status sync.
+- **GitHub Releases** (`github.com/abdallahsaber065/zapfast-plus`): update checks and Ed25519-signed downloads.
+- **Optional on-demand services**: FFmpeg download (only if missing and confirmed, SHA-256 verified), Google Translate (only when clicking *Translate*), GIPHY (GIF search), jsDelivr CDN (optional emoji packs), and Signal CDN (`signal.art` sticker pack imports).
 
-WhatZap Desktop stands on the shoulders of great open-source work:
+## Credits
 
-- **[Abdallah Saber](https://github.com/abdallahsaber065)** — **WhatZap Desktop** creator & maintainer (official WhatsApp Desktop UX alignment, Modern Dark theme, 2-pane Settings/Status/Files, pure-Rust built-in PDF viewer, Arabic & RTL localization, security hardening, and updater overhaul).
-- **[Carmine Paolino](https://paolino.me)** & all upstream **[crmne/zapfast](https://github.com/crmne/zapfast)** contributors — original **ZapFast** native Rust WhatsApp client, core architecture, SQLCipher archive, calls, and `fastframe` framework.
-- **[Lucas Apolinário](https://github.com/lucasapolinarioo)** & **[lucasapolinarioo/zapfast-plus](https://github.com/lucasapolinarioo/zapfast-plus)** contributors — original **ZapFast Plus** fork that pioneered the Ghost mode, privacy, sticker maker, status, and power-user modules adapted here.
+- **[Abdallah Saber](https://github.com/abdallahsaber065)** — **WhatZap Desktop** maintainer (official WhatsApp Desktop UX alignment, Modern Dark theme, 2-pane Settings/Status/Files, built-in pure-Rust PDF viewer, background auto-download, localization & RTL typography, security hardening, and updater overhaul).
+- **[Carmine Paolino](https://paolino.me)** & upstream **[crmne/zapfast](https://github.com/crmne/zapfast)** contributors — original **ZapFast** client, architecture, SQLCipher archive, calls, and `fastframe` framework.
+- **[Lucas Apolinário](https://github.com/lucasapolinarioo)** & **[lucasapolinarioo/zapfast-plus](https://github.com/lucasapolinarioo/zapfast-plus)** contributors — original **ZapFast Plus** privacy, media, sticker maker, and status modules adapted here.
 - **[9M2PJU](https://github.com/9M2PJU)** — Arch Linux packaging contributions.
-- **[oxidezap/whatsapp-rust](https://github.com/oxidezap/whatsapp-rust)** & **[LaurenzV/hayro](https://github.com/LaurenzV/hayro)** — underlying Rust WhatsApp protocol and pure-Rust PDF rendering engine.
-
----
+- **[oxidezap/whatsapp-rust](https://github.com/oxidezap/whatsapp-rust)** & **[LaurenzV/hayro](https://github.com/LaurenzV/hayro)** — Rust WhatsApp protocol and pure-Rust PDF engine.
 
 ## License
 

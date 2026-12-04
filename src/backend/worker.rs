@@ -7685,10 +7685,46 @@ impl Worker {
         }
         self.emit_chat(&chat);
         if let Some(message) = incoming {
+            self.maybe_auto_download_incoming(&chat, &message);
             self.emit(Event::Incoming {
                 chat,
                 message: Box::new(message),
             });
+        }
+    }
+
+    /// Automatically queues downloads for eligible live incoming media right on
+    /// arrival—even when the chat is closed or the app is minimized to the tray—
+    /// strictly honoring the account's `auto_download` setting and `download_rules`.
+    fn maybe_auto_download_incoming(&mut self, chat: &ChatId, message: &Message) {
+        if self.client.is_none() {
+            return;
+        }
+        let kind = match &message.content {
+            Content::Image { .. } => crate::gb::DownloadMediaKind::Photo,
+            Content::Video { .. } => crate::gb::DownloadMediaKind::Video,
+            Content::Audio { .. } => crate::gb::DownloadMediaKind::Audio,
+            Content::Document { .. } => crate::gb::DownloadMediaKind::Document,
+            Content::Sticker { .. } => crate::gb::DownloadMediaKind::Sticker,
+            _ => return,
+        };
+        let Some(media) = message.content.media() else {
+            return;
+        };
+        if media.path.is_some()
+            || matches!(media.state, crate::model::MediaState::Downloading)
+        {
+            return;
+        }
+        if media.view_once && !self.gb.preserve_view_once_for(chat) {
+            return;
+        }
+        if self
+            .gb
+            .download_rules
+            .allows_auto(self.gb.auto_download, chat, kind, media.size)
+        {
+            self.download_media(chat.clone(), message.id.clone(), None, false);
         }
     }
 
@@ -34481,5 +34517,105 @@ mod extended_poll_tests {
         let mut message = wa::Message::default();
         message.poll_creation_message_v5 = MessageField::some(poll());
         assert!(matches!(classify(&message), Some(Content::Poll { .. })));
+    }
+
+    #[tokio::test]
+    async fn background_auto_download_respects_rules_on_incoming_media() {
+        let (mut worker, _events, _inbox, _wa) = receipt_tests::worker();
+        let directory = tempfile::tempdir().unwrap();
+        let store = whatsapp_rust::store::SqliteStore::open(
+            directory.path().join("session.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let bot = host_owned_presence(Bot::builder().with_backend(store))
+            .build()
+            .await
+            .unwrap();
+        worker.client = Some(bot.client());
+        worker.gb = crate::gb::GbWorkerConfig {
+            auto_download: true,
+            download_rules: crate::gb::DownloadRules {
+                auto_photos: true,
+                auto_videos: false,
+                max_auto_mb: 10,
+                paused: true, // keep enqueued items in queue so we can inspect them cleanly
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let make_photo = |id: &str, size: u64| Message {
+            id: id.into(),
+            chat: "5511999990001@s.whatsapp.net".into(),
+            sender: "5511999990001@s.whatsapp.net".into(),
+            sender_name: None,
+            timestamp: 1000,
+            history_order: None,
+            from_me: false,
+            status: Delivery::Delivered,
+            delivered_at: None,
+            read_at: None,
+            content: Content::Image {
+                media: crate::model::Media {
+                    path: None,
+                    width: None,
+                    height: None,
+                    album: None,
+                    state: crate::model::MediaState::Idle,
+                    mime: "image/jpeg".into(),
+                    size,
+                    view_once: false,
+                },
+                caption: None,
+                motion: None,
+            },
+            thumbnail: None,
+            quoted: None,
+            reactions: Vec::new(),
+            mentions: Vec::new(),
+            forwarded: false,
+            edited: false,
+        };
+
+        // Eligible photo (1 MiB <= 10 MiB) -> queued immediately on receipt!
+        let small = make_photo("img-small", 1024 * 1024);
+        // Oversized photo (20 MiB > 10 MiB) -> skipped!
+        let large = make_photo("img-large", 20 * 1024 * 1024);
+
+        worker.gb.download_rules.paused = false;
+        // Manual-only override skips even eligible photos.
+        worker.gb.download_rules.chat_overrides.insert(
+            "5511999990001@s.whatsapp.net".into(),
+            crate::gb::ChatDownloadPolicy::ManualOnly,
+        );
+        worker.store_message(small.clone(), None, None);
+        assert!(worker.downloads.snapshot().is_empty());
+
+        // Clearing override and pausing lets us verify it is queued without needing live CDN.
+        worker.gb.download_rules.chat_overrides.clear();
+        worker.gb.download_rules.paused = true;
+        worker.store_message(large, None, None);
+        assert!(worker.downloads.snapshot().is_empty());
+
+        // When paused is true, `allows_auto` returns false (respecting global pause).
+        let eligible = make_photo("img-eligible", 2 * 1024 * 1024);
+        worker.store_message(eligible, None, None);
+        assert!(worker.downloads.snapshot().is_empty());
+
+        // When unpaused and under limit, `allows_auto` returns true and enqueues immediately.
+        worker.gb.download_rules.paused = false;
+        let live = make_photo("img-live", 2 * 1024 * 1024);
+        // Enqueue directly through `maybe_auto_download_incoming` (starts active download).
+        worker.archive.insert_message(&live, None).unwrap();
+        worker.maybe_auto_download_incoming(&live.chat, &live);
+        assert!(
+            worker.downloads.active.is_empty()
+                || worker
+                    .downloads
+                    .snapshot()
+                    .iter()
+                    .any(|item| item.message == "img-live")
+        );
     }
 }

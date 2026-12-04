@@ -1085,11 +1085,7 @@ pub fn search_field(
     };
     let output = egui::TextEdit::singleline(text)
         .id(id)
-        .hint_text(
-            egui::RichText::new(hint)
-                .color(palette.dim)
-                .font(theme::regular(14.0)),
-        )
+        .hint_text(theme::hint_text(ui, hint, theme::regular(14.0), palette.dim))
         .font(theme::regular(14.0))
         .text_color(palette.text)
         .frame(egui::Frame::NONE)
@@ -2017,9 +2013,7 @@ fn soft_triangle(points: &[egui::Pos2], color: Color32, blur: f32) -> egui::Shap
 
 /// Small pill label used for date separators and pinned markers.
 pub fn chip(ui: &mut Ui, palette: &Palette, label: &str) -> egui::Response {
-    let galley =
-        ui.painter()
-            .layout_no_wrap(label.to_owned(), theme::medium(12.0), palette.secondary);
+    let galley = theme::button_label(ui, label, theme::medium(12.0), palette.secondary);
     let size = galley.size() + vec2(20.0, 10.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     if ui.is_rect_visible(rect) {
@@ -2078,9 +2072,7 @@ pub fn chip_button(ui: &mut Ui, palette: &Palette, label: &str, selected: bool) 
 
 /// Primary accent-filled rounded pill button.
 pub fn accent_button(ui: &mut Ui, palette: &Palette, label: &str) -> egui::Response {
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), theme::semibold(13.0), palette.on_accent);
+    let galley = theme::button_label(ui, label, theme::semibold(13.0), palette.on_accent);
     let size = vec2(galley.size().x + 24.0, 32.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
@@ -2115,10 +2107,9 @@ pub fn dotted_chip(
     } else {
         palette.secondary
     };
-    let painter = ui.painter();
-    let text = painter.layout_no_wrap(label.to_owned(), theme::medium(12.5), color);
-    let number =
-        (count > 0).then(|| painter.layout_no_wrap(count.to_string(), theme::regular(11.5), color));
+    let text = theme::button_label(ui, label, theme::medium(12.5), color);
+    let number = (count > 0)
+        .then(|| ui.painter().layout_no_wrap(count.to_string(), theme::regular(11.5), color));
     let gap = 5.0;
     let dot_width = if dot.is_some() { 8.0 + gap } else { 0.0 };
     let width =

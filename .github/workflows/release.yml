@@ -488,14 +488,14 @@ jobs:
             cp "$notes" release-notes.md
             echo "has_file=true" >> "$GITHUB_OUTPUT"
           else
-            echo "ZapFast Plus ${tag} release." > release-notes.md
+            echo "WhatZap Desktop ${tag} release." > release-notes.md
             echo "has_file=false" >> "$GITHUB_OUTPUT"
           fi
       - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
         with:
           tag_name: ${{ needs.release-source.outputs.tag }}
           files: dist/*
-          name: ZapFast Plus ${{ needs.release-source.outputs.tag }}
+          name: WhatZap Desktop ${{ needs.release-source.outputs.tag }}
           body_path: release-notes.md
           generate_release_notes: ${{ steps.notes.outputs.has_file != 'true' }}
           draft: ${{ contains(needs.release-source.outputs.tag, '-') }}

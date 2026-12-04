@@ -647,8 +647,9 @@ fn filter_chips(app: &mut App, ui: &mut egui::Ui) {
                 } else {
                     palette.secondary
                 };
-                let galley = ui.painter().layout_no_wrap(
-                    text,
+                let galley = theme::button_label(
+                    ui,
+                    &text,
                     if selected {
                         theme::semibold(12.0)
                     } else {
@@ -875,10 +876,11 @@ fn starred_row(
         ),
         palette.text,
     );
-    ui.painter().text(
+    theme::paint_text(
+        ui,
         pos2(rect.right() - 16.0, rect.top() + 14.0),
         egui::Align2::RIGHT_CENTER,
-        when,
+        &when,
         theme::regular(11.5),
         palette.secondary,
     );
@@ -1172,10 +1174,11 @@ fn locked_entry(app: &mut App, ui: &mut egui::Ui) {
         Icon::LockOpen
             .image(palette.accent, 22.0)
             .paint_at(ui, icon_rect);
-        ui.painter().text(
+        theme::paint_text(
+            ui,
             pos2(rect.left() + 76.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
-            crate::i18n::gettext(app.locale, "Locked chats"),
+            crate::i18n::gettext(app.locale, "Locked chats").as_ref(),
             theme::medium(14.5),
             palette.text,
         );

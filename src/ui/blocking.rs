@@ -270,9 +270,7 @@ pub(super) fn compact_tag_info(
 ) -> Option<(f32, std::borrow::Cow<'static, str>, crate::block_detect::BlockLikelihood)> {
     let report = app.block_report(chat)?;
     let label = report.compact_tag_label(app.locale)?;
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_string(), theme::semibold(10.5), app.palette.danger);
+    let galley = theme::button_label(ui, label.as_ref(), theme::semibold(10.5), app.palette.danger);
     let width = galley.size().x + 12.0;
     Some((width, label, report.likelihood))
 }
@@ -286,9 +284,7 @@ pub(super) fn paint_compact_tag(
     likelihood: crate::block_detect::BlockLikelihood,
 ) {
     let (fg, bg, border) = badge_colors(&app.palette, likelihood);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), theme::semibold(10.5), fg);
+    let galley = theme::button_label(ui, label, theme::semibold(10.5), fg);
     let size = egui::vec2(galley.size().x + 12.0, galley.size().y + 4.0);
     let rect = egui::Rect::from_min_size(top_left, size);
     ui.painter().rect(
@@ -302,100 +298,172 @@ pub(super) fn paint_compact_tag(
         .galley(egui::pos2(rect.left() + 6.0, rect.top() + 2.0), galley, fg);
 }
 
-/// Contact Info section: prominent disclaimer card (when detected) + 1-click
-/// "Check if blocked" button for any eligible 1:1 contact.
-pub(super) fn info_block_detection(app: &mut App, ui: &mut egui::Ui, chat: &str) {
-    if !crate::blocking::eligible(chat, app.me.as_deref(), app.me_lid.as_deref()) {
-        return;
-    }
-    if app.blocklist.contains(chat) {
+/// Renders the detected-block warning banner in Contact Info when signals exist.
+pub(super) fn info_block_banner(app: &App, ui: &mut egui::Ui, chat: &str) {
+    if !crate::blocking::eligible(chat, app.me.as_deref(), app.me_lid.as_deref())
+        || app.blocklist.contains(chat)
+    {
         return;
     }
     let palette = app.palette;
+    let Some(report) = app.block_report(chat) else {
+        return;
+    };
+    let Some(tag) = report.tag_label(app.locale) else {
+        return;
+    };
+    let (fg, bg, border) = badge_colors(&palette, report.likelihood);
+    ui.add_space(4.0);
+    egui::Frame::new()
+        .fill(bg)
+        .stroke(egui::Stroke::new(1.0, border))
+        .corner_radius(egui::CornerRadius::same(10))
+        .inner_margin(egui::Margin::symmetric(12, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let (icon_rect, _) =
+                    ui.allocate_exact_size(egui::Vec2::splat(15.0), egui::Sense::hover());
+                Icon::Ban.image(fg, 15.0).paint_at(ui, icon_rect);
+                theme::text(ui, tag.as_ref(), theme::bold(13.5), fg);
+            });
+            if let Some(disclaimer) = report.disclaimer(app.locale) {
+                ui.add_space(4.0);
+                theme::paragraph(ui, disclaimer, theme::regular(12.5), palette.text);
+            }
+            let lines = report.reason_lines(app.locale);
+            if !lines.is_empty() {
+                ui.add_space(4.0);
+                for line in lines {
+                    theme::paragraph(
+                        ui,
+                        format!("• {line}"),
+                        theme::regular(11.5),
+                        palette.secondary,
+                    );
+                }
+            }
+        });
+}
+
+/// Clean organized Safety & Blocking card in Contact Info (replaces stacked
+/// header pill buttons with tidy inline rows).
+pub(super) fn info_safety_card(app: &mut App, ui: &mut egui::Ui, chat: &str, stop: Stop) {
+    if !crate::blocking::eligible(chat, app.me.as_deref(), app.me_lid.as_deref()) {
+        return;
+    }
+    let palette = app.palette;
+    let locale = app.locale;
+    let is_blocked = app.blocklist.contains(chat);
     let checking = app.block_checking.contains(chat);
     let report = app.block_report(chat).cloned();
 
-    if let Some(report) = &report
-        && let Some(tag) = report.tag_label(app.locale)
-    {
-        let (fg, bg, border) = badge_colors(&palette, report.likelihood);
-        ui.add_space(4.0);
-        egui::Frame::new()
-            .fill(bg)
-            .stroke(egui::Stroke::new(1.0, border))
-            .corner_radius(egui::CornerRadius::same(10))
-            .inner_margin(egui::Margin::symmetric(12, 10))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    let (icon_rect, _) =
-                        ui.allocate_exact_size(egui::Vec2::splat(15.0), egui::Sense::hover());
-                    Icon::Ban.image(fg, 15.0).paint_at(ui, icon_rect);
-                    theme::text(ui, tag.as_ref(), theme::bold(13.5), fg);
-                });
-                if let Some(disclaimer) = report.disclaimer(app.locale) {
-                    ui.add_space(4.0);
-                    theme::paragraph(ui, disclaimer, theme::regular(12.5), palette.text);
-                }
-                let lines = report.reason_lines(app.locale);
-                if !lines.is_empty() {
-                    ui.add_space(4.0);
-                    for line in lines {
-                        theme::paragraph(
-                            ui,
-                            format!("• {line}"),
-                            theme::regular(11.5),
-                            palette.secondary,
-                        );
-                    }
-                }
-            });
-    }
+    egui::Frame::new()
+        .fill(palette.surface.gamma_multiply(0.6))
+        .corner_radius(egui::CornerRadius::same(8))
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 6.0;
 
-    ui.add_space(4.0);
-    let btn_label = if checking {
-        gettext(app.locale, "Checking block status…")
-    } else {
-        gettext(app.locale, "Check if blocked")
-    };
-    let enabled = app.is_connected() && !checking;
-    ui.vertical_centered(|ui| {
-        if ui
-            .add_enabled_ui(enabled, |ui| {
-                theme::soft_button(ui, &palette, Some(Icon::Shield), &btn_label, false)
-            })
-            .inner
-            .clicked()
-        {
-            app.actions.push(Action::CheckContactBlocked {
-                chat: chat.to_owned(),
-                manual: true,
+            // Block / Unblock contact row
+            let text = label(app, chat);
+            let enabled = app.is_connected() && app.blocklist.editable();
+            ui.horizontal(|ui| {
+                theme::icon(
+                    ui,
+                    Icon::Ban,
+                    15.0,
+                    if is_blocked {
+                        palette.accent
+                    } else {
+                        palette.danger
+                    },
+                );
+                theme::text(
+                    ui,
+                    text.as_ref(),
+                    theme::regular(13.0),
+                    if is_blocked {
+                        palette.text
+                    } else {
+                        palette.danger
+                    },
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let action_lbl = if is_blocked {
+                        gettext(locale, "Unblock")
+                    } else {
+                        gettext(locale, "Block")
+                    };
+                    if ui
+                        .add_enabled_ui(enabled, |ui| {
+                            theme::soft_button(ui, &palette, Some(Icon::Ban), &action_lbl, false)
+                        })
+                        .inner
+                        .tab_stop(stop)
+                        .clicked()
+                    {
+                        app.actions.push(confirm(chat, !is_blocked, false));
+                    }
+                });
             });
-        }
-        if let Some(report) = &report
-            && !report.likelihood.is_detected()
-        {
-            ui.add_space(2.0);
-            let note = if report.picture == crate::block_detect::PictureAccess::NotFound
-                && report.stuck_sent_count == 0
-            {
-                gettext(
-                    app.locale,
-                    "No sign of block (contact just has no profile photo)",
-                )
-            } else if report.stuck_sent_count > 0
-                && report.picture != crate::block_detect::PictureAccess::NotAuthorized
-                && report.status != crate::block_detect::StatusAccess::NotAuthorized
-                && !report.group_active_after_stuck_sent
-            {
-                gettext(app.locale, "No sign of block (likely offline / no internet)")
-            } else {
-                gettext(app.locale, "No sign that this contact blocked you")
-            };
-            theme::text(ui, note, theme::regular(11.5), palette.dim);
-        }
-    });
+
+            // Check if blocked row (when not already blocked by us)
+            if !is_blocked {
+                let btn_label = if checking {
+                    gettext(locale, "Checking block status…")
+                } else {
+                    gettext(locale, "Check")
+                };
+                let check_enabled = app.is_connected() && !checking;
+                ui.horizontal(|ui| {
+                    theme::icon(ui, Icon::Shield, 15.0, palette.secondary);
+                    theme::text(
+                        ui,
+                        gettext(locale, "Check if blocked"),
+                        theme::regular(13.0),
+                        palette.text,
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add_enabled_ui(check_enabled, |ui| {
+                                theme::soft_button(ui, &palette, Some(Icon::Shield), &btn_label, false)
+                            })
+                            .inner
+                            .clicked()
+                        {
+                            app.actions.push(Action::CheckContactBlocked {
+                                chat: chat.to_owned(),
+                                manual: true,
+                            });
+                        }
+                    });
+                });
+                if let Some(report) = &report
+                    && !report.likelihood.is_detected()
+                {
+                    let note = if report.picture == crate::block_detect::PictureAccess::NotFound
+                        && report.stuck_sent_count == 0
+                    {
+                        gettext(
+                            locale,
+                            "No sign of block (contact just has no profile photo)",
+                        )
+                    } else if report.stuck_sent_count > 0
+                        && report.picture != crate::block_detect::PictureAccess::NotAuthorized
+                        && report.status != crate::block_detect::StatusAccess::NotAuthorized
+                        && !report.group_active_after_stuck_sent
+                    {
+                        gettext(locale, "No sign of block (likely offline / no internet)")
+                    } else {
+                        gettext(locale, "No sign that this contact blocked you")
+                    };
+                    theme::paragraph(ui, note, theme::regular(11.5), palette.dim);
+                }
+            }
+        });
 }
 
 /// Menu item for checking whether a direct contact has blocked us.

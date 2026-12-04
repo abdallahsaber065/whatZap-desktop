@@ -348,3 +348,10 @@ consider it more useful to permit linking proprietary applications with the
 library.  If this is what you want to do, use the GNU Lesser General
 Public License instead of this License.
 ```
+
+## Noto Sans Arabic
+
+`assets/fonts/NotoSansArabic.ttf`, built into WhatZap Desktop, is Google's
+Noto Sans Arabic variable font (<https://github.com/notofonts/arabic>),
+distributed under the SIL Open Font License, Version 1.1 (see
+`assets/fonts/NotoSansArabic-LICENSE.txt`).
