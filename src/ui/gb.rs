@@ -2409,6 +2409,8 @@ pub fn statuses_sidebar(app: &mut App, ui: &mut egui::Ui) {
                                 }
                             });
                             ui.add_space(6.0);
+                            status_audience_controls(app, ui, locale, &palette, busy);
+                            ui.add_space(6.0);
                             ui.add_enabled_ui(!busy, |ui| {
                                 if theme::soft_button(
                                     ui,
@@ -2995,15 +2997,18 @@ pub fn statuses_stage(app: &mut App, ui: &mut egui::Ui) {
                         app.video.toggle(&video_key, path);
                         app.gb.status_story_paused = !app.gb.status_story_paused;
                     }
-                    let mute_rect = Rect::from_min_size(
-                        pos2(fit.right() - 38.0, fit.top() + 10.0),
-                        Vec2::splat(28.0),
+                    let vol_pill = Rect::from_min_size(
+                        pos2(fit.right() - 108.0, fit.top() + 10.0),
+                        vec2(98.0, 28.0),
                     );
                     ui.painter()
-                        .circle_filled(mute_rect.center(), 14.0, Color32::from_black_alpha(140));
+                        .rect_filled(vol_pill, 14.0, Color32::from_black_alpha(150));
+                    let mute_rect = Rect::from_min_size(vol_pill.min, Vec2::splat(28.0));
+                    let muted = app.video.muted();
+                    let effective_vol = app.video.effective_volume();
                     theme::paint_icon(
                         ui,
-                        if app.video.muted() {
+                        if muted || effective_vol <= 0.001 {
                             Icon::VolumeX
                         } else {
                             Icon::Volume2
@@ -3018,10 +3023,44 @@ pub fn statuses_stage(app: &mut App, ui: &mut egui::Ui) {
                             ui.scope_id().with(("status-pane-mute", &entry.id)),
                             Sense::click(),
                         )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
                         .clicked()
                     {
                         app.video.toggle_mute();
                     }
+                    let vrect = Rect::from_min_max(
+                        pos2(mute_rect.right() + 2.0, vol_pill.top() + 4.0),
+                        pos2(vol_pill.right() - 10.0, vol_pill.bottom() - 4.0),
+                    );
+                    let vresp = ui
+                        .interact(
+                            vrect,
+                            ui.scope_id().with(("status-pane-vol", &entry.id)),
+                            Sense::click_and_drag(),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let mut shown_vol = effective_vol;
+                    if (vresp.clicked() || vresp.dragged())
+                        && let Some(pointer) = vresp.interact_pointer_pos()
+                    {
+                        let next = ((pointer.x - vrect.left()) / vrect.width()).clamp(0.0, 1.0);
+                        shown_vol = next;
+                        app.video.set_volume(next);
+                    }
+                    let vline = Rect::from_center_size(vrect.center(), vec2(vrect.width(), 3.0));
+                    ui.painter()
+                        .rect_filled(vline, 1.5, Color32::from_white_alpha(90));
+                    let knob_x = vline.left() + shown_vol * vline.width();
+                    ui.painter().rect_filled(
+                        Rect::from_min_max(vline.min, pos2(knob_x, vline.bottom())),
+                        1.5,
+                        palette.accent,
+                    );
+                    ui.painter().circle_filled(
+                        pos2(knob_x, vline.center().y),
+                        4.5,
+                        Color32::WHITE,
+                    );
                 } else if !failed {
                     let mut load_ui = ui.new_child(
                         egui::UiBuilder::new()
@@ -3030,8 +3069,45 @@ pub fn statuses_stage(app: &mut App, ui: &mut egui::Ui) {
                     );
                     load_ui.add_space((media_rect.height() * 0.42).max(16.0));
                     theme::spinner(&mut load_ui, 28.0, Color32::WHITE);
+                    load_ui.add_space(10.0);
+                    theme::text(
+                        &mut load_ui,
+                        gettext(locale, "Loading video…"),
+                        theme::regular(13.0),
+                        Color32::from_white_alpha(180),
+                    );
                 } else {
-                    draw_unavailable(ui, media_rect, &gettext(locale, "Media unavailable"));
+                    let mut err_ui = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(media_rect)
+                            .layout(Layout::top_down(Align::Center)),
+                    );
+                    err_ui.add_space((media_rect.height() * 0.38).max(16.0));
+                    theme::icon(
+                        &mut err_ui,
+                        Icon::CircleAlert,
+                        32.0,
+                        Color32::from_white_alpha(140),
+                    );
+                    err_ui.add_space(8.0);
+                    theme::text(
+                        &mut err_ui,
+                        gettext(locale, "Media unavailable"),
+                        theme::regular(13.5),
+                        Color32::from_white_alpha(180),
+                    );
+                    err_ui.add_space(10.0);
+                    if theme::soft_button(
+                        &mut err_ui,
+                        &palette,
+                        Some(Icon::Play),
+                        &gettext(locale, "Open in external player"),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        app.actions.push(Action::OpenFile(path.clone()));
+                    }
                 }
             }
             _ => draw_unavailable(ui, media_rect, &gettext(locale, "Media unavailable")),
@@ -3260,6 +3336,153 @@ pub fn statuses_stage(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// Audience/privacy selector shown when publishing a WhatsApp Status:
+/// Phone default, My contacts, My contacts except..., or Only share with...
+fn status_audience_controls(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    locale: crate::i18n::Locale,
+    palette: &theme::Palette,
+    busy: bool,
+) {
+    use crate::gb::StatusAudienceMode;
+    theme::text(
+        ui,
+        gettext(locale, "Who can see this status:"),
+        theme::medium(11.5),
+        palette.secondary,
+    );
+    ui.add_space(3.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+        let choices = [
+            (StatusAudienceMode::Default, gettext(locale, "Default")),
+            (StatusAudienceMode::Contacts, gettext(locale, "My contacts")),
+            (StatusAudienceMode::Exclude, gettext(locale, "Except…")),
+            (StatusAudienceMode::OnlyShareWith, gettext(locale, "Only with…")),
+        ];
+        for (mode, label) in choices {
+            let active = app.gb.status_audience_mode == mode;
+            ui.add_enabled_ui(!busy, |ui| {
+                if theme::soft_button(ui, palette, None, &label, active).clicked() {
+                    app.gb.status_audience_mode = mode;
+                }
+            });
+        }
+    });
+
+    if matches!(
+        app.gb.status_audience_mode,
+        StatusAudienceMode::Exclude | StatusAudienceMode::OnlyShareWith
+    ) {
+        ui.add_space(4.0);
+        let count = app.gb.status_audience_selected.len();
+        let hint_line = if app.gb.status_audience_mode == StatusAudienceMode::Exclude {
+            gettext(locale, "Excluded contacts: {count}").replace("{count}", &count.to_string())
+        } else {
+            gettext(locale, "Selected contacts: {count}").replace("{count}", &count.to_string())
+        };
+        ui.horizontal(|ui| {
+            theme::text(ui, hint_line, theme::medium(11.5), palette.accent);
+            if count > 0 {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .add_enabled(
+                            !busy,
+                            egui::Button::new(
+                                egui::RichText::new(gettext(locale, "Clear").as_ref())
+                                    .font(theme::regular(11.0))
+                                    .color(palette.secondary),
+                            )
+                            .frame(false),
+                        )
+                        .clicked()
+                    {
+                        app.gb.status_audience_selected.clear();
+                    }
+                });
+            }
+        });
+        ui.add_space(2.0);
+        ui.add_enabled(
+            !busy,
+            egui::TextEdit::singleline(&mut app.gb.status_audience_search)
+                .hint_text(theme::hint_text(
+                    ui,
+                    gettext(locale, "Filter contacts…").as_ref(),
+                    theme::regular(11.5),
+                    palette.dim,
+                ))
+                .desired_width(f32::INFINITY)
+                .font(theme::regular(11.5))
+                .text_color(palette.text),
+        );
+        ui.add_space(3.0);
+        let query = app.gb.status_audience_search.trim().to_lowercase();
+        let mut candidates: Vec<(String, String)> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let me = app.me.clone();
+        let me_lid = app.me_lid.clone();
+        for chat in &app.chats {
+            if crate::blocking::eligible(&chat.id, me.as_deref(), me_lid.as_deref())
+                && seen.insert(chat.id.clone())
+            {
+                let name = app.chat_title(chat);
+                candidates.push((chat.id.clone(), name));
+            }
+        }
+        for contact in app.contacts.values() {
+            if crate::blocking::eligible(&contact.id, me.as_deref(), me_lid.as_deref())
+                && seen.insert(contact.id.clone())
+            {
+                let name = app.display_name(&contact.id);
+                candidates.push((contact.id.clone(), name));
+            }
+        }
+        if !query.is_empty() {
+            candidates.retain(|(id, name)| {
+                name.to_lowercase().contains(&query) || id.to_lowercase().contains(&query)
+            });
+        }
+        candidates.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+        Frame::new()
+            .fill(palette.panel)
+            .stroke(Stroke::new(1.0, palette.outline))
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(Margin::symmetric(6, 4))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("gb-status-audience-list")
+                    .max_height(130.0)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if candidates.is_empty() {
+                            theme::text(
+                                ui,
+                                gettext(locale, "No contacts found"),
+                                theme::regular(11.5),
+                                palette.dim,
+                            );
+                        } else {
+                            for (jid, name) in candidates.iter().take(200) {
+                                let mut checked = app.gb.status_audience_selected.contains(jid);
+                                if ui
+                                    .add_enabled(!busy, egui::Checkbox::new(&mut checked, name))
+                                    .changed()
+                                {
+                                    if checked {
+                                        app.gb.status_audience_selected.insert(jid.clone());
+                                    } else {
+                                        app.gb.status_audience_selected.remove(jid);
+                                    }
+                                }
+                            }
+                        }
+                    });
+            });
+    }
+}
+
 /// Full-window WhatsApp-style Status viewer with contact list, segmented story
 /// progress bar, left/right navigation, native in-app video playback, direct
 /// reply bar, anonymous viewing, 1-click download, deleted-status preservation,
@@ -3274,12 +3497,21 @@ pub fn show_statuses_fullscreen(app: &mut App, ctx: &egui::Context) {
         || app.settings.gb.ghost_mode
         || app.settings.gb.hide_second_tick;
 
+    // Prune expired (>24h) statuses before grouping so only active WhatsApp
+    // Status updates appear in the viewer.
+    let now = crate::util::now();
+    app.gb.prune_expired_statuses(now);
+
     // Group captured statuses by sender (most recently updated sender first;
     // within each sender, chronological oldest -> newest like WhatsApp Stories).
     let mut sender_order: Vec<String> = Vec::new();
     let mut by_sender: std::collections::HashMap<String, Vec<crate::gb::StatusEntry>> =
         std::collections::HashMap::new();
     for entry in &app.gb.statuses {
+        if entry.timestamp > 0 && now.saturating_sub(entry.timestamp) >= crate::gb::STATUS_EXPIRY_SECS
+        {
+            continue;
+        }
         if !by_sender.contains_key(&entry.sender) {
             sender_order.push(entry.sender.clone());
         }
@@ -3512,7 +3744,9 @@ pub fn show_statuses_fullscreen(app: &mut App, ctx: &egui::Context) {
                                     });
                                 }
                             });
-                            ui.add_space(4.0);
+                            ui.add_space(6.0);
+                            status_audience_controls(app, ui, locale, &palette, busy);
+                            ui.add_space(6.0);
                             ui.add_enabled_ui(!busy, |ui| {
                                 if theme::soft_button(
                                     ui,
@@ -3570,7 +3804,9 @@ pub fn show_statuses_fullscreen(app: &mut App, ctx: &egui::Context) {
                         .cloned();
                     egui::ScrollArea::vertical()
                         .id_salt("gb-status-contacts-scroll")
+                        .auto_shrink([false, false])
                         .show(&mut side_ui, |ui| {
+                            let row_w = (ui.available_width() - 6.0).max(160.0);
                             for sender in &sender_order {
                                 let Some(list) = by_sender.get(sender) else {
                                     continue;
@@ -3596,6 +3832,7 @@ pub fn show_statuses_fullscreen(app: &mut App, ctx: &egui::Context) {
                                     .corner_radius(CornerRadius::same(8))
                                     .inner_margin(Margin::symmetric(8, 7))
                                     .show(ui, |ui| {
+                                        ui.set_min_width((row_w - 16.0).max(120.0));
                                         ui.horizontal(|ui| {
                                             let (av_rect, _) = ui.allocate_exact_size(
                                                 Vec2::splat(42.0),
@@ -4033,20 +4270,25 @@ pub fn show_statuses_fullscreen(app: &mut App, ctx: &egui::Context) {
                                         app.video.toggle(&video_key, path);
                                         app.gb.status_story_paused = !app.gb.status_story_paused;
                                     }
-                                    // Mute button in top-right of video frame
+                                    // Mute + Volume slider pill in top-right of status video frame
+                                    let vol_pill = Rect::from_min_size(
+                                        pos2(fit.right() - 108.0, fit.top() + 10.0),
+                                        vec2(98.0, 28.0),
+                                    );
+                                    ui.painter().rect_filled(
+                                        vol_pill,
+                                        14.0,
+                                        Color32::from_black_alpha(150),
+                                    );
                                     let mute_rect = Rect::from_min_size(
-                                        pos2(fit.right() - 38.0, fit.top() + 10.0),
+                                        vol_pill.min,
                                         Vec2::splat(28.0),
                                     );
-                                    ui.painter().circle_filled(
-                                        mute_rect.center(),
-                                        14.0,
-                                        Color32::from_black_alpha(140),
-                                    );
                                     let muted = app.video.muted();
+                                    let effective_vol = app.video.effective_volume();
                                     theme::paint_icon(
                                         ui,
-                                        if muted {
+                                        if muted || effective_vol <= 0.001 {
                                             Icon::VolumeX
                                         } else {
                                             Icon::Volume2
@@ -4061,10 +4303,48 @@ pub fn show_statuses_fullscreen(app: &mut App, ctx: &egui::Context) {
                                             ui.scope_id().with(("status-video-mute", &entry.id)),
                                             Sense::click(),
                                         )
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
                                         .clicked()
                                     {
                                         app.video.toggle_mute();
                                     }
+                                    let vrect = Rect::from_min_max(
+                                        pos2(mute_rect.right() + 2.0, vol_pill.top() + 4.0),
+                                        pos2(vol_pill.right() - 10.0, vol_pill.bottom() - 4.0),
+                                    );
+                                    let vresp = ui
+                                        .interact(
+                                            vrect,
+                                            ui.scope_id().with(("status-video-vol", &entry.id)),
+                                            Sense::click_and_drag(),
+                                        )
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                    let mut shown_vol = effective_vol;
+                                    if (vresp.clicked() || vresp.dragged())
+                                        && let Some(pointer) = vresp.interact_pointer_pos()
+                                    {
+                                        let next = ((pointer.x - vrect.left()) / vrect.width())
+                                            .clamp(0.0, 1.0);
+                                        shown_vol = next;
+                                        app.video.set_volume(next);
+                                    }
+                                    let vline = Rect::from_center_size(
+                                        vrect.center(),
+                                        vec2(vrect.width(), 3.0),
+                                    );
+                                    ui.painter()
+                                        .rect_filled(vline, 1.5, Color32::from_white_alpha(90));
+                                    let knob_x = vline.left() + shown_vol * vline.width();
+                                    ui.painter().rect_filled(
+                                        Rect::from_min_max(vline.min, pos2(knob_x, vline.bottom())),
+                                        1.5,
+                                        palette.accent,
+                                    );
+                                    ui.painter().circle_filled(
+                                        pos2(knob_x, vline.center().y),
+                                        4.5,
+                                        Color32::WHITE,
+                                    );
                                 } else if !failed {
                                     let mut load_ui = ui.new_child(
                                         egui::UiBuilder::new()
@@ -4543,6 +4823,7 @@ fn show_statuses_dialog(app: &mut App, ui: &mut egui::Ui) {
         let statuses = app.gb.statuses.clone();
         egui::ScrollArea::vertical()
             .max_height(310.0)
+            .auto_shrink([false, false])
             .show(ui, |ui| {
                 for entry in &statuses {
                     let selected = app.gb.status_selected.as_deref() == Some(entry.id.as_str());

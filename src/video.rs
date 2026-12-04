@@ -13,6 +13,7 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -25,7 +26,13 @@ const MAX_SIDE: u32 = 720;
 /// Longest side of a frame while the video covers the window.
 const EXPANDED_SIDE: u32 = 1920;
 /// Frames decoded ahead of the clock.
-const AHEAD: usize = 4;
+const AHEAD: usize = 8;
+/// Sentinel value in shared playback clock meaning "do not skip late frames"
+/// (paused, loading, or frame-by-frame capture).
+const CLOCK_PAUSED: u64 = u64::MAX;
+/// Frames older than the playback clock by more than this (ms) skip YUV->RGB
+/// conversion in the decoder thread so Full HD videos stay in real time.
+const LATE_SKIP_MS: u64 = 55;
 /// How far the clock may drift from the sound before it follows it.
 const DRIFT: Duration = Duration::from_millis(60);
 /// How far ahead of the clock a decoder at another size starts, so its
@@ -274,7 +281,7 @@ fn queue_sound(sink: &rodio::Player, track: AacTrack, speed: f32) {
 impl Sound {
     /// Opens the file's sound, paused at `from`. A video without a sound
     /// track, or a computer without an output device, plays silently.
-    fn open(path: &Path, from: Duration, muted: bool, speed: f32) -> Option<Self> {
+    fn open(path: &Path, from: Duration, volume: f32, speed: f32) -> Option<Self> {
         let decoder = sound_decoder(path, from)?;
         let device = match crate::audio::open_output(None) {
             Ok(device) => device,
@@ -285,7 +292,7 @@ impl Sound {
         };
         let sink = rodio::Player::connect_new(device.mixer());
         sink.pause();
-        sink.set_volume(if muted { 0.0 } else { 1.0 });
+        sink.set_volume(volume.clamp(0.0, 1.0));
         queue_sound(&sink, decoder, speed);
         Some(Self {
             device,
@@ -298,10 +305,10 @@ impl Sound {
     /// Queues the sound again from `from` at `speed`, paused. A fresh player
     /// keeps the seek off the audio thread, which `Player::try_seek` would
     /// wait for.
-    fn restart(&mut self, path: &Path, from: Duration, muted: bool, speed: f32) {
+    fn restart(&mut self, path: &Path, from: Duration, volume: f32, speed: f32) {
         let sink = rodio::Player::connect_new(self.device.mixer());
         sink.pause();
-        sink.set_volume(if muted { 0.0 } else { 1.0 });
+        sink.set_volume(volume.clamp(0.0, 1.0));
         if let Some(decoder) = sound_decoder(path, from) {
             queue_sound(&sink, decoder, speed);
         }
@@ -571,6 +578,9 @@ struct Session {
     /// The last frame can be uploaded again if the window is replaced.
     last_frame: Option<Arc<ColorImage>>,
     clock: Clock,
+    /// Shared playback position in milliseconds so the decoder thread can skip
+    /// converting late Full HD frames instead of falling into slow motion.
+    clock_ms: Arc<AtomicU64>,
     sound: Option<Sound>,
     /// When to open the sound again after its output failed (#507), and how
     /// long the wait after the next failure will be.
@@ -597,6 +607,7 @@ impl Session {
             State::Playing => {
                 self.state = State::Paused;
                 self.clock.pause(now);
+                self.clock_ms.store(CLOCK_PAUSED, Ordering::Relaxed);
                 if let Some(sound) = &self.sound {
                     sound.sink.pause();
                 }
@@ -611,6 +622,8 @@ impl Session {
             State::Paused => {
                 self.state = State::Playing;
                 self.clock.resume(now);
+                self.clock_ms
+                    .store(self.clock.position(now).as_millis() as u64, Ordering::Relaxed);
                 if let Some(sound) = &self.sound {
                     sound.sink.play();
                 }
@@ -622,7 +635,7 @@ impl Session {
     /// Drops a sound whose output keeps failing (#507), and opens it again at
     /// the clock's position after a wait that doubles with each failure, so
     /// the video plays on silently in between.
-    fn recover_sound(&mut self, now: Instant, muted: bool, speed: f32) {
+    fn recover_sound(&mut self, now: Instant, volume: f32, speed: f32) {
         if self
             .sound
             .as_ref()
@@ -637,7 +650,7 @@ impl Session {
         if self.sound.is_some() || now < at {
             return;
         }
-        self.sound = Sound::open(&self.path, self.clock.position(now), muted, speed);
+        self.sound = Sound::open(&self.path, self.clock.position(now), volume, speed);
         match &self.sound {
             Some(sound) if self.state == State::Playing => sound.sink.play(),
             Some(_) => {}
@@ -674,6 +687,8 @@ pub struct Player {
     waker: Waker,
     session: Option<Session>,
     muted: bool,
+    /// Playback gain in `0.0..=1.0`, kept from one video to the next.
+    volume: f32,
     /// Whether videos open the sound device. Tests and demo screenshots
     /// play silently.
     audible: bool,
@@ -700,10 +715,33 @@ impl Player {
             waker,
             session: None,
             muted: false,
+            volume: 1.0,
             audible: true,
             seen: Cell::new(Instant::now()),
             side: MAX_SIDE,
             speed: 1.0,
+        }
+    }
+
+    pub fn effective_volume(&self) -> f32 {
+        if self.muted { 0.0 } else { self.volume.clamp(0.0, 1.0) }
+    }
+
+    pub fn volume(&self) -> f32 {
+        self.volume
+    }
+
+    pub fn set_volume(&mut self, volume: f32) {
+        let volume = volume.clamp(0.0, 1.0);
+        self.volume = volume;
+        self.muted = volume <= 0.001;
+        let effective = self.effective_volume();
+        if let Some(sound) = self
+            .session
+            .as_ref()
+            .and_then(|session| session.sound.as_ref())
+        {
+            sound.sink.set_volume(effective);
         }
     }
 
@@ -723,7 +761,7 @@ impl Player {
             return;
         }
         self.speed = speed;
-        let muted = self.muted;
+        let volume = self.effective_volume();
         let Some(session) = self.session.as_mut() else {
             return;
         };
@@ -731,7 +769,7 @@ impl Player {
         session.clock.set_speed(speed, now);
         let position = session.clock.position(now);
         if let Some(sound) = &mut session.sound {
-            sound.restart(&session.path, position, muted, speed);
+            sound.restart(&session.path, position, volume, speed);
             if session.state == State::Playing {
                 sound.sink.play();
             }
@@ -784,7 +822,7 @@ impl Player {
 
     /// Decodes again from `to`, keeping the video playing or paused.
     fn restart(&mut self, to: Duration) {
-        let (muted, side) = (self.muted, self.side);
+        let (volume, side) = (self.effective_volume(), self.side);
         let Some(session) = self.session.as_mut() else {
             return;
         };
@@ -797,14 +835,21 @@ impl Player {
         session.state = State::Loading;
         session.clock.pause(now);
         session.clock.seek(to, now);
+        session.clock_ms.store(CLOCK_PAUSED, Ordering::Relaxed);
         session.queue.clear();
         session.decoded = false;
         session.side = side;
         session.resize = None;
-        session.frames = spawn_decoder(&session.path, to, side, self.waker.clone());
+        session.frames = spawn_decoder(
+            &session.path,
+            to,
+            side,
+            Arc::clone(&session.clock_ms),
+            self.waker.clone(),
+        );
         let speed = self.speed;
         if let Some(sound) = &mut session.sound {
-            sound.restart(&session.path, to, muted, speed);
+            sound.restart(&session.path, to, volume, speed);
         }
     }
 
@@ -831,7 +876,13 @@ impl Player {
         } else {
             session.resize = Some(Resize {
                 side,
-                frames: spawn_decoder(&session.path, position + LEAD, side, waker),
+                frames: spawn_decoder(
+                    &session.path,
+                    position + LEAD,
+                    side,
+                    Arc::clone(&session.clock_ms),
+                    waker,
+                ),
                 queue: VecDeque::new(),
             });
         }
@@ -857,12 +908,16 @@ impl Player {
 
     pub fn toggle_mute(&mut self) {
         self.muted = !self.muted;
+        if !self.muted && self.volume <= 0.01 {
+            self.volume = 0.7;
+        }
+        let effective = self.effective_volume();
         if let Some(sound) = self
             .session
             .as_ref()
             .and_then(|session| session.sound.as_ref())
         {
-            sound.sink.set_volume(if self.muted { 0.0 } else { 1.0 });
+            sound.sink.set_volume(effective);
         }
     }
 
@@ -946,21 +1001,30 @@ impl Player {
         let mut clock = Clock::default();
         clock.seek(from, now);
         clock.set_speed(self.speed, now);
+        let clock_ms = Arc::new(AtomicU64::new(CLOCK_PAUSED));
+        let volume = self.effective_volume();
         self.session = Some(Session {
             message: message.to_owned(),
             original_path: path.to_owned(),
             path: path.to_owned(),
             state: State::Loading,
             resume: true,
-            frames: spawn_decoder(path, from, self.side, self.waker.clone()),
+            frames: spawn_decoder(
+                path,
+                from,
+                self.side,
+                Arc::clone(&clock_ms),
+                self.waker.clone(),
+            ),
             queue: VecDeque::new(),
             decoded: false,
             texture: None,
             last_frame: None,
             clock,
+            clock_ms,
             sound: self
                 .audible
-                .then(|| Sound::open(path, from, self.muted, self.speed))
+                .then(|| Sound::open(path, from, volume, self.speed))
                 .flatten(),
             sound_retry: None,
             total: Duration::ZERO,
@@ -983,6 +1047,7 @@ impl Player {
             let position = session.clock.position(now);
             self.restart(position);
         }
+        let effective_volume = self.effective_volume();
         let session = self.session.as_mut()?;
         if let Some(resize) = session.resize.as_mut() {
             while resize.queue.len() < AHEAD {
@@ -1008,7 +1073,8 @@ impl Player {
                     session.path = compat.clone();
                     if self.audible && session.sound.is_none() {
                         let position = session.clock.position(now);
-                        session.sound = Sound::open(&compat, position, self.muted, self.speed);
+                        session.sound =
+                            Sound::open(&compat, position, effective_volume, self.speed);
                         if session.state == State::Playing
                             && let Some(sound) = &session.sound
                         {
@@ -1046,8 +1112,9 @@ impl Player {
                 return None;
             }
         }
-        session.recover_sound(now, self.muted, self.speed);
+        session.recover_sound(now, effective_volume, self.speed);
         if session.state != State::Playing {
+            session.clock_ms.store(CLOCK_PAUSED, Ordering::Relaxed);
             return None;
         }
         let sound = session.sound.as_ref().and_then(Sound::position);
@@ -1055,6 +1122,9 @@ impl Player {
             session.clock.follow(sound, now);
         }
         let position = session.clock.position(now);
+        session
+            .clock_ms
+            .store(position.as_millis() as u64, Ordering::Relaxed);
         // The other size takes over with its first frame that is due.
         if session
             .resize
@@ -1123,7 +1193,9 @@ fn transcode_to_playable_mp4(source: &Path) -> Option<PathBuf> {
     if cached.is_file() && cached.metadata().is_ok_and(|m| m.len() > 256) {
         return Some(cached);
     }
-    let tmp = dir.join(format!("{key}.{}.tmp.mp4", std::process::id()));
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = dir.join(format!("{key}.{}.{seq}.tmp.mp4", std::process::id()));
     for use_hwaccel in [true, false] {
         let mut cmd = crate::ffmpeg::command();
         cmd.args(["-y", "-v", "error"]);
@@ -1175,7 +1247,13 @@ fn transcode_to_playable_mp4(source: &Path) -> Option<PathBuf> {
 
 /// Starts decoding `path` from `from` on its own thread. Dropping the
 /// receiver stops the thread at its next frame.
-fn spawn_decoder(path: &Path, from: Duration, side: u32, waker: Waker) -> Receiver<Delivery> {
+fn spawn_decoder(
+    path: &Path,
+    from: Duration,
+    side: u32,
+    clock_ms: Arc<AtomicU64>,
+    waker: Waker,
+) -> Receiver<Delivery> {
     let (sender, receiver) = std::sync::mpsc::sync_channel(AHEAD);
     let path = path.to_owned();
     let spawned = std::thread::Builder::new()
@@ -1183,7 +1261,7 @@ fn spawn_decoder(path: &Path, from: Duration, side: u32, waker: Waker) -> Receiv
         .spawn(move || {
             // A decoder panic reports the video as unsupported.
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                match decode(&path, from, side, &sender, &waker) {
+                match decode(&path, from, side, &clock_ms, &sender, &waker) {
                     Ok(()) => Ok(()),
                     Err(reason) => {
                         if let Some(compat) = transcode_to_playable_mp4(&path) {
@@ -1191,7 +1269,7 @@ fn spawn_decoder(path: &Path, from: Duration, side: u32, waker: Waker) -> Receiv
                                 return Ok(());
                             }
                             waker.wake();
-                            decode(&compat, from, side, &sender, &waker)
+                            decode(&compat, from, side, &clock_ms, &sender, &waker)
                         } else {
                             Err(reason)
                         }
@@ -1228,7 +1306,13 @@ impl Frames {
     /// its longest side.
     pub(crate) fn open(path: &Path, side: u32) -> Self {
         Self {
-            receiver: spawn_decoder(path, Duration::ZERO, side, Waker::default()),
+            receiver: spawn_decoder(
+                path,
+                Duration::ZERO,
+                side,
+                Arc::new(AtomicU64::new(CLOCK_PAUSED)),
+                Waker::default(),
+            ),
             length: None,
         }
     }
@@ -1368,6 +1452,7 @@ fn decode(
     path: &Path,
     from: Duration,
     side: u32,
+    clock_ms: &AtomicU64,
     frames: &SyncSender<Delivery>,
     waker: &Waker,
 ) -> Result<(), String> {
@@ -1406,39 +1491,117 @@ fn decode(
         return Ok(());
     }
     waker.wake();
-    // Flushing after every packet, the default, breaks streams with
-    // B-frames: the decoder then gives up at the first one. Reordered frames
-    // come out on their own and the rest with `flush_remaining`.
-    let mut decoder = openh264::decoder::Decoder::with_api_config(
-        openh264::OpenH264API::from_source(),
-        openh264::decoder::DecoderConfig::new()
-            .flush_after_decode(openh264::decoder::Flush::NoFlush),
-    )
-    .map_err(|error| error.to_string())?;
     let mut parameters = Vec::new();
     crate::animation::push_annex_b(&mut parameters, &sps);
     crate::animation::push_annex_b(&mut parameters, &pps);
-    let _ = decoder.decode(&parameters);
+    let make_decoder = || -> Result<openh264::decoder::Decoder, String> {
+        // Flushing after every packet, the default, breaks streams with
+        // B-frames: the decoder then gives up at the first one. Reordered frames
+        // come out on their own and the rest with `flush_remaining`.
+        let mut decoder = openh264::decoder::Decoder::with_api_config(
+            openh264::OpenH264API::from_source(),
+            openh264::decoder::DecoderConfig::new()
+                .flush_after_decode(openh264::decoder::Flush::NoFlush),
+        )
+        .map_err(|error| error.to_string())?;
+        let _ = decoder.decode(&parameters);
+        Ok(decoder)
+    };
+    let mut decoder = make_decoder()?;
     let mut order = Reorder::default();
     let mut output = Output {
         from,
         turns,
         side,
         held: None,
+        shown_any: false,
+        last_sent: Instant::now(),
+        clock_ms,
         frames,
         waker,
     };
-    for sample_id in timeline.first_sample(from)..=count {
+    let mut decoded_count: u32 = 0;
+    let mut error_count: u32 = 0;
+    let mut sample_id = timeline.first_sample(from);
+    while sample_id <= count {
+        // Real-time catch-up for heavy Full HD (1080p30/60) videos: if decode
+        // falls far behind the live playback clock, jump cleanly to the latest
+        // sync keyframe at or before the live clock instead of playing in slow
+        // motion behind the audio.
+        if output.shown_any {
+            let now_ms = clock_ms.load(Ordering::Relaxed);
+            if now_ms != CLOCK_PAUSED {
+                let dts_ms = timeline
+                    .starts
+                    .get(sample_id.saturating_sub(1) as usize)
+                    .map(|&ticks| timeline.time(ticks as i64).as_millis() as u64)
+                    .unwrap_or(0);
+                if dts_ms.saturating_add(450) < now_ms {
+                    let target_ticks = timeline.ticks(Duration::from_millis(now_ms));
+                    if let Some(next_kf) = timeline
+                        .sync
+                        .iter()
+                        .copied()
+                        .filter(|&kf| {
+                            kf > sample_id
+                                && timeline
+                                    .starts
+                                    .get(kf.saturating_sub(1) as usize)
+                                    .is_some_and(|&t| t <= target_ticks)
+                        })
+                        .max()
+                    {
+                        sample_id = next_kf;
+                        order = Reorder::default();
+                        decoder = make_decoder()?;
+                    }
+                }
+            }
+        }
         let Ok(Some(sample)) = mp4.read_sample(track_id, sample_id) else {
             break;
         };
-        order.push(sample.start_time as i64 + i64::from(sample.rendering_offset));
+        sample_id += 1;
+        let pts = sample.start_time as i64 + i64::from(sample.rendering_offset);
+        // Drop disposable non-reference B-frames before H.264 decoding when
+        // slightly behind the live clock (zero corruption to future frames).
+        if output.shown_any && output.last_sent.elapsed() < Duration::from_millis(250) {
+            let now_ms = clock_ms.load(Ordering::Relaxed);
+            if now_ms != CLOCK_PAUSED {
+                let pts_ms = timeline.time(pts).as_millis() as u64;
+                if pts_ms.saturating_add(65) < now_ms && is_non_reference_avcc(&sample.bytes) {
+                    continue;
+                }
+            }
+        }
         let mut annex_b = Vec::with_capacity(sample.bytes.len() + 16);
         crate::animation::avcc_to_annex_b(&mut annex_b, &sample.bytes);
-        if let Ok(Some(yuv)) = decoder.decode(&annex_b) {
-            let at = timeline.time(order.pop().unwrap_or_default());
-            if !output.frame(at, &yuv) {
-                return Ok(());
+        match decoder.decode(&annex_b) {
+            Ok(Some(yuv)) => {
+                // Only record timestamps for packets OpenH264 actually accepted:
+                // leaving dropped-packet timestamps in `order` stretches playback
+                // into slow motion.
+                order.push(pts);
+                decoded_count = decoded_count.saturating_add(1);
+                let at = timeline.time(order.pop().unwrap_or(pts));
+                if !output.frame(at, &yuv) {
+                    return Ok(());
+                }
+            }
+            Ok(None) => {
+                order.push(pts);
+            }
+            Err(_) => {
+                error_count = error_count.saturating_add(1);
+                // If OpenH264 repeatedly rejects slices early (e.g. High profile
+                // CABAC / 8x8 transform / B-frames), bail so FFmpeg baseline
+                // transcode takes over cleanly.
+                if decoded_count == 0 && error_count >= 3 {
+                    return Err("OpenH264 could not decode H.264 stream".to_owned());
+                }
+                if decoded_count <= 20 && error_count >= 4 && error_count * 2 >= decoded_count {
+                    return Err("OpenH264 dropped too many frames".to_owned());
+                }
             }
         }
     }
@@ -1462,6 +1625,33 @@ fn decode(
 /// showing at the target is ready.
 const FRAME: Duration = Duration::from_millis(100);
 
+/// Returns true when every VCL NAL unit inside an AVCC sample has
+/// `nal_ref_idc == 0` (disposable non-reference B-frame that no future frame
+/// depends on).
+fn is_non_reference_avcc(bytes: &[u8]) -> bool {
+    let mut i = 0;
+    let mut saw_vcl = false;
+    while i + 4 <= bytes.len() {
+        let len =
+            u32::from_be_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]) as usize;
+        i += 4;
+        if len == 0 || i + len > bytes.len() {
+            return false;
+        }
+        let header = bytes[i];
+        let nal_type = header & 0x1f;
+        let nal_ref_idc = (header >> 5) & 0x03;
+        if (1..=5).contains(&nal_type) {
+            saw_vcl = true;
+            if nal_ref_idc != 0 {
+                return false;
+            }
+        }
+        i += len;
+    }
+    saw_vcl
+}
+
 /// Sends decoded frames from a start time on.
 struct Output<'a> {
     from: Duration,
@@ -1471,6 +1661,13 @@ struct Output<'a> {
     /// The newest frame before `from`, which shows at `from` until the next
     /// frame is due.
     held: Option<ColorImage>,
+    /// True after at least one frame has been sent to the UI.
+    shown_any: bool,
+    /// Wall time when the last frame was delivered to the UI (guards against
+    /// skipping every frame indefinitely on very slow CPUs).
+    last_sent: Instant,
+    /// Live playback clock in ms (`CLOCK_PAUSED` disables late-frame skipping).
+    clock_ms: &'a AtomicU64,
     frames: &'a SyncSender<Delivery>,
     waker: &'a Waker,
 }
@@ -1487,14 +1684,32 @@ impl Output<'_> {
         }
         if let Some(image) = self.held.take()
             && at > self.from
-            && self.frames.send(Delivery::Frame(self.from, image)).is_err()
         {
-            return false;
+            if self.frames.send(Delivery::Frame(self.from, image)).is_err() {
+                return false;
+            }
+            self.shown_any = true;
+            self.last_sent = Instant::now();
+        }
+        // Skip expensive Full HD YUV->RGBA conversion for frames that are
+        // already behind the live playback clock so video stays synced with
+        // audio instead of playing in slow motion. Never skip forever: ensure
+        // at least ~4 fps even on very slow CPUs.
+        if self.shown_any && self.last_sent.elapsed() < Duration::from_millis(250) {
+            let now_ms = self.clock_ms.load(Ordering::Relaxed);
+            if now_ms != CLOCK_PAUSED && (at.as_millis() as u64).saturating_add(LATE_SKIP_MS) < now_ms
+            {
+                return true;
+            }
         }
         let Some(image) = picture(yuv, self.turns, self.side) else {
             return true;
         };
         let sent = self.frames.send(Delivery::Frame(at, image)).is_ok();
+        if sent {
+            self.shown_any = true;
+            self.last_sent = Instant::now();
+        }
         self.waker.wake();
         sent
     }
@@ -1554,6 +1769,17 @@ fn picture(yuv: &openh264::decoder::DecodedYUV<'_>, turns: u8, side: u32) -> Opt
         return None;
     }
     let (out_width, out_height) = fitted(width as u32, height as u32, side);
+    if (out_width as usize, out_height as usize) == (width, height)
+        && turns == 0
+        && width.is_multiple_of(8)
+        && height >= 2
+    {
+        // Fast SIMD YUV420 -> RGBA8 path built into openh264 (AVX2 / wide SIMD),
+        // used for upright unscaled Full HD (1920x1080) playback.
+        let mut rgba = vec![0u8; width * height * 4];
+        yuv.write_rgba8(&mut rgba);
+        return Some(ColorImage::from_rgba_premultiplied([width, height], &rgba));
+    }
     let planes = Planes {
         y: yuv.y(),
         u: yuv.u(),
@@ -1592,8 +1818,27 @@ fn convert(planes: &Planes<'_>, out: (usize, usize), turns: u8) -> ColorImage {
     };
     let scaling = out != planes.size;
     let mut pixels = vec![egui::Color32::BLACK; out_width * out_height];
+    if !scaling && turns == 0 {
+        // Fast path for unscaled upright Full HD frames: avoids per-pixel
+        // divisions and redundant 2x2 luma averaging.
+        for oy in 0..out_height {
+            let luma = &planes.y[oy * planes.strides.0..];
+            let u = &planes.u[(oy >> 1) * planes.strides.1..];
+            let v = &planes.v[(oy >> 1) * planes.strides.2..];
+            let row = &mut pixels[oy * out_width..(oy + 1) * out_width];
+            for ox in 0..out_width {
+                let c_idx = ox >> 1;
+                row[ox] = rgb(i32::from(luma[ox]), i32::from(u[c_idx]), i32::from(v[c_idx]));
+            }
+        }
+        return ColorImage::new(turned, pixels);
+    }
     for oy in 0..out_height {
-        let sy = (oy * height / out_height).min(height - 1);
+        let sy = if scaling {
+            (oy * height / out_height).min(height - 1)
+        } else {
+            oy
+        };
         let below = if scaling {
             (sy + 1).min(height - 1)
         } else {
@@ -1601,24 +1846,33 @@ fn convert(planes: &Planes<'_>, out: (usize, usize), turns: u8) -> ColorImage {
         };
         let luma = &planes.y[sy * planes.strides.0..];
         let luma_below = &planes.y[below * planes.strides.0..];
-        let u = &planes.u[sy / 2 * planes.strides.1..];
-        let v = &planes.v[sy / 2 * planes.strides.2..];
+        let u = &planes.u[(sy >> 1) * planes.strides.1..];
+        let v = &planes.v[(sy >> 1) * planes.strides.2..];
         for ox in 0..out_width {
-            let sx = (ox * width / out_width).min(width - 1);
-            let right = if scaling { (sx + 1).min(width - 1) } else { sx };
-            let y = (u32::from(luma[sx])
-                + u32::from(luma[right])
-                + u32::from(luma_below[sx])
-                + u32::from(luma_below[right])
-                + 2)
-                / 4;
+            let sx = if scaling {
+                (ox * width / out_width).min(width - 1)
+            } else {
+                ox
+            };
+            let y = if scaling {
+                let right = (sx + 1).min(width - 1);
+                ((u32::from(luma[sx])
+                    + u32::from(luma[right])
+                    + u32::from(luma_below[sx])
+                    + u32::from(luma_below[right])
+                    + 2)
+                    >> 2) as i32
+            } else {
+                i32::from(luma[sx])
+            };
             let (tx, ty) = match turns {
                 1 => (out_height - 1 - oy, ox),
                 2 => (out_width - 1 - ox, out_height - 1 - oy),
                 3 => (oy, out_width - 1 - ox),
                 _ => (ox, oy),
             };
-            pixels[ty * turned[0] + tx] = rgb(y as i32, i32::from(u[sx / 2]), i32::from(v[sx / 2]));
+            let c_idx = sx >> 1;
+            pixels[ty * turned[0] + tx] = rgb(y, i32::from(u[c_idx]), i32::from(v[c_idx]));
         }
     }
     ColorImage::new(turned, pixels)
@@ -1646,7 +1900,8 @@ mod tests {
 
     fn collect(path: &Path, from: Duration) -> Vec<Delivery> {
         let (sender, receiver) = std::sync::mpsc::sync_channel(1024);
-        let outcome = decode(path, from, MAX_SIDE, &sender, &Waker::default());
+        let clock_ms = AtomicU64::new(CLOCK_PAUSED);
+        let outcome = decode(path, from, MAX_SIDE, &clock_ms, &sender, &Waker::default());
         if let Err(reason) = outcome {
             sender.send(Delivery::Unsupported(reason)).unwrap();
         }

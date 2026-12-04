@@ -2719,9 +2719,13 @@ impl App {
 
     /// Sends a desktop notification for an unseen incoming message.
     fn maybe_notify(&mut self, chat_id: &str, message: &Message) {
+        // Guard against stale Windows `GUID_CONSOLE_DISPLAY_STATE` staying
+        // `display_off = true` after sleep/wake: if the window is focused, the
+        // display is physically on.
+        let display_off = self.power.conditions().display_off && !self.window_focused;
         if self.settings.gb.dnd_mode
             || !self.account().settings.notifications
-            || self.power.conditions().display_off
+            || display_off
         {
             return;
         }
@@ -2868,7 +2872,6 @@ impl App {
             .into_iter()
             .flatten()
             .collect();
-        let is_us = |id: &str| ours.contains(&id);
         let mentioned = message
             .mentions
             .iter()
@@ -2877,7 +2880,7 @@ impl App {
             || message
                 .quoted
                 .as_ref()
-                .is_some_and(|quoted| is_us(&quoted.sender))
+                .is_some_and(|quoted| crate::mentions::same_user(&quoted.sender, &ours))
     }
 
     /// Binds attachment paste to the new window's existing Wayland data device.
@@ -3666,6 +3669,10 @@ impl App {
                 (self.locked_folder && !self.chat_lock_authenticated())
                     || needle.is_empty()
                     || self.name_matches(&self.chat_title(chat), &needle)
+                    || chat
+                        .community_name
+                        .as_deref()
+                        .is_some_and(|name| self.name_matches(name, &needle))
                     || chat.phone().is_some_and(|phone| phone.contains(&needle))
                     || chat
                         .last
@@ -5207,6 +5214,7 @@ impl App {
                     duration_secs: None,
                     trim_start: 0.0,
                     trim_duration: 5.0,
+                    audio_duration: 5.0,
                     has_audio: false,
                     include_audio: false,
                     transparent,
@@ -5236,6 +5244,10 @@ impl App {
                         .duration_secs
                         .map(|d| d.clamp(1.0, 6.0))
                         .unwrap_or(5.0);
+                    let audio_duration = inspected
+                        .duration_secs
+                        .map(|d| d.clamp(1.0, 60.0))
+                        .unwrap_or(trim_duration);
                     self.sticker_draft = Some(crate::model::StickerDraft {
                         source: inspected.source,
                         preview: inspected.preview,
@@ -5245,6 +5257,7 @@ impl App {
                         duration_secs: inspected.duration_secs,
                         trim_start: 0.0,
                         trim_duration,
+                        audio_duration,
                         has_audio: inspected.has_audio,
                         include_audio: inspected.has_audio,
                         transparent: inspected.transparent,
@@ -7314,7 +7327,10 @@ impl App {
                     .map(|chat| UnreadDivider {
                         chat: id.clone(),
                         count: chat.unread,
-                        placed: false,
+                        // Groups automatically open at the most recent messages;
+                        // marking `placed = true` preserves the divider when
+                        // scrolling up without blocking `scroll_to_bottom`.
+                        placed: id.ends_with("@g.us"),
                     });
             self.open_draft_priority = self.parked_draft(&id);
             self.composer = self.drafts.remove(&id).unwrap_or_default();
@@ -8705,12 +8721,15 @@ impl App {
                 self.apply(Action::Open(page), ctx);
             }
             Action::OpenChat(id) => {
-                // A chat where someone mentioned us opens at the mention, as
-                // on WhatsApp, rather than at the first unread message.
-                let mention = self
-                    .chat(&id)
-                    .filter(|_| self.open_chat.as_deref() != Some(id.as_str()))
-                    .and_then(|chat| chat.unread_mention.clone());
+                // Opening a group chat always lands on the newest messages.
+                // Direct chats with an unread mention keep jumping to it.
+                let mention = if id.ends_with("@g.us") {
+                    None
+                } else {
+                    self.chat(&id)
+                        .filter(|_| self.open_chat.as_deref() != Some(id.as_str()))
+                        .and_then(|chat| chat.unread_mention.clone())
+                };
                 match mention {
                     Some(message) => self.apply(Action::OpenMessage { chat: id, message }, ctx),
                     None => self.open_chat(id),
@@ -9974,14 +9993,8 @@ impl App {
                     // with the crop it had, so cropping it again does not
                     // stack another lossy pass on the one before it.
                     if let Some(origin) = self.picture_origins.get(&target).cloned() {
-                        self.picture_edit = Some(crate::model::PictureEdit {
-                            target,
-                            source: origin.source,
-                            width: origin.width,
-                            height: origin.height,
-                            crop: origin.crop,
-                            turns: origin.turns,
-                        });
+                        self.picture_edit =
+                            Some(crate::model::PictureEdit::from_origin(target, origin));
                     } else if Pending::is_picture_file(&path) {
                         // Its size has to be read before the cropper can open
                         // on it, and only this answer may open it.
@@ -10002,6 +10015,7 @@ impl App {
                             height: edit.height,
                             crop: edit.crop,
                             turns: edit.turns,
+                            strokes: edit.strokes.clone(),
                         },
                     );
                     self.backend.send(Command::ApplyPictureEdit {
@@ -10011,6 +10025,7 @@ impl App {
                         height: edit.height,
                         crop: edit.crop,
                         turns: edit.turns,
+                        strokes: edit.strokes,
                     });
                 }
             }
@@ -10231,17 +10246,20 @@ impl App {
             }
             Action::GbReplyStatus {
                 sender,
-                status_id: _,
+                status_id,
                 text,
             } => {
                 let trimmed = text.trim().to_owned();
                 if !trimmed.is_empty() {
-                    self.backend.send(Command::SendText {
-                        chat: sender,
+                    let entry = self.gb.statuses.iter().find(|s| s.id == status_id);
+                    let status_kind = entry.map_or(crate::gb::StatusKind::Text, |s| s.kind);
+                    let status_text = entry.and_then(|s| s.text.clone());
+                    self.backend.send(Command::ReplyStatus {
+                        sender,
+                        status_id,
+                        status_kind,
+                        status_text,
                         text: trimmed,
-                        quoting: None,
-                        mentions: Vec::new(),
-                        preview: None,
                     });
                     self.toast(crate::i18n::gettext(self.locale, "Status reply sent"));
                 }
@@ -10626,15 +10644,29 @@ impl App {
             }
             Action::GbPublishStatusText { text } => {
                 let trimmed = text.trim().to_owned();
+                let audience = self.gb.status_audience();
                 if trimmed.is_empty() {
-                    self.toast_error("Type something before posting a status");
+                    self.toast_error(
+                        crate::i18n::gettext(self.locale, "Type something before posting a status")
+                            .into_owned(),
+                    );
+                } else if audience.mode == crate::gb::StatusAudienceMode::OnlyShareWith
+                    && audience.jids.is_empty()
+                {
+                    self.toast_error(
+                        crate::i18n::gettext(
+                            self.locale,
+                            "Select at least one contact who can see this status.",
+                        )
+                        .into_owned(),
+                    );
                 } else {
                     self.gb.status_publish_busy = true;
                     self.gb.status_publish_progress = None;
                     self.backend.send(Command::PublishStatusText {
                         text: trimmed,
                         background_argb: None,
-                        recipients_override: None,
+                        audience,
                     });
                 }
             }
@@ -10643,6 +10675,19 @@ impl App {
                 segment_secs,
                 caption,
             } => {
+                let audience = self.gb.status_audience();
+                if audience.mode == crate::gb::StatusAudienceMode::OnlyShareWith
+                    && audience.jids.is_empty()
+                {
+                    self.toast_error(
+                        crate::i18n::gettext(
+                            self.locale,
+                            "Select at least one contact who can see this status.",
+                        )
+                        .into_owned(),
+                    );
+                    return;
+                }
                 let tx = self.gb.ensure_bg_channel();
                 let waker = self.waker.clone();
                 std::thread::spawn(move || {
@@ -11051,6 +11096,7 @@ impl App {
             }
             Action::SeekVideo { message, fraction } => self.video.seek(&message, fraction),
             Action::ToggleVideoSound => self.video.toggle_mute(),
+            Action::SetVideoVolume(volume) => self.video.set_volume(volume),
             Action::CycleVideoSpeed => self.video.cycle_speed(),
             Action::ExpandVideo { message, path } => self.expand_video(message, path, ctx),
             Action::SeekVoice {
@@ -11354,6 +11400,7 @@ impl App {
                         transparent: draft.transparent && draft.keep_transparent,
                         trim_start: draft.trim_start,
                         trim_duration: draft.trim_duration,
+                        audio_duration: draft.audio_duration,
                         include_audio: draft.kind == crate::model::StickerSourceKind::Video
                             && draft.has_audio
                             && draft.include_audio,
@@ -11380,6 +11427,7 @@ impl App {
                         draft.crop,
                         (draft.trim_start * 10.0).round() as i32,
                         (draft.trim_duration * 10.0).round() as i32,
+                        (draft.audio_duration * 10.0).round() as i32,
                         include_audio,
                     );
                     if draft.live_preview_params == Some(params)
@@ -11400,6 +11448,7 @@ impl App {
                         crop: draft.crop,
                         trim_start: draft.trim_start,
                         trim_duration: draft.trim_duration,
+                        audio_duration: draft.audio_duration,
                         include_audio,
                     })
                 });
@@ -15428,16 +15477,30 @@ impl App {
                         segment_secs,
                         caption,
                     } => {
-                        self.gb.status_publish_busy = true;
-                        self.gb.status_publish_progress = None;
-                        let caption = Some(caption.trim().to_owned()).filter(|s| !s.is_empty());
-                        self.backend.send(Command::PublishStatusMedia {
-                            path,
-                            caption,
-                            hd,
-                            segment_secs,
-                            recipients_override: None,
-                        });
+                        let audience = self.gb.status_audience();
+                        if audience.mode == crate::gb::StatusAudienceMode::OnlyShareWith
+                            && audience.jids.is_empty()
+                        {
+                            self.toast_error(
+                                crate::i18n::gettext(
+                                    self.locale,
+                                    "Select at least one contact who can see this status.",
+                                )
+                                .into_owned(),
+                            );
+                        } else {
+                            self.gb.status_publish_busy = true;
+                            self.gb.status_publish_progress = None;
+                            let caption =
+                                Some(caption.trim().to_owned()).filter(|s| !s.is_empty());
+                            self.backend.send(Command::PublishStatusMedia {
+                                path,
+                                caption,
+                                hd,
+                                segment_secs,
+                                audience,
+                            });
+                        }
                     }
                     crate::gb::GbBgEvent::BackupExportTarget(dest) => {
                         let passphrase =
@@ -15495,6 +15558,14 @@ impl App {
             return;
         }
         self.gb.last_tick_sec = now;
+
+        // 0. Prune WhatsApp Status updates older than 24 hours once per minute.
+        if now.saturating_sub(self.gb.last_status_prune_sec) >= 60 {
+            self.gb.last_status_prune_sec = now;
+            if self.gb.prune_expired_statuses(now) {
+                self.save_gb_statuses();
+            }
+        }
 
         // 1. Dispatch due scheduled messages when connected.
         if !self.settings.gb.scheduled_messages.is_empty() {
@@ -15794,7 +15865,7 @@ fn notification_eligible(chat: &Chat, now: i64, message_at: i64) -> bool {
     if chat.archived || chat.unread == 0 || chat.muted(now) || chat.locked {
         return false;
     }
-    now - message_at <= 60
+    now - message_at <= 300
 }
 
 mod calls;
@@ -16793,6 +16864,7 @@ mod tests {
                 height: 6,
                 crop: crate::model::PictureCrop::full(8, 6),
                 turns: 0,
+                strokes: Vec::new(),
             },
         );
         let first_id = app.account().id.clone();
@@ -26424,6 +26496,7 @@ mod tests {
                 height: 4,
                 crop: crate::model::PictureCrop::full(4, 4),
                 turns: 0,
+                strokes: Vec::new(),
             },
         );
         // Unstaged while its crop is still being written.
@@ -27062,6 +27135,7 @@ mod tests {
                             duration_secs: None,
                             trim_start: 0.0,
                             trim_duration: 5.0,
+                            audio_duration: 5.0,
                             has_audio: false,
                             include_audio: false,
                             transparent: false,
@@ -28730,8 +28804,8 @@ mod tests {
         assert_eq!(app.unread_chat_count(), 1);
     }
 
-    /// Opening a chat where someone mentioned us shows the mention, and
-    /// reading it takes the "@" away (#487).
+    /// Opening a group chat with an unread mention lands on the latest messages
+    /// and clears the "@" badge.
     #[test]
     fn opening_a_chat_goes_to_its_unread_mention() {
         let mut app = app();
@@ -28747,7 +28821,8 @@ mod tests {
         );
         app.apply(Action::OpenChat(id.into()), &ctx);
         assert_eq!(app.open_chat.as_deref(), Some(id));
-        assert_eq!(app.scroll_anchor.as_deref(), Some("m2"));
+        assert_eq!(app.scroll_anchor, None);
+        assert!(app.scroll_to_bottom);
         let chat = app.chat(id).unwrap();
         assert_eq!((chat.unread, chat.unread_mention.as_ref()), (0, None));
 

@@ -911,6 +911,7 @@ pub enum Command {
         height: u32,
         crop: crate::model::PictureCrop,
         turns: u8,
+        strokes: Vec<crate::model::PictureStroke>,
     },
     /// Internal: the edited picture, ready to replace the staged attachment.
     PictureEdited {
@@ -1212,6 +1213,14 @@ pub enum Command {
         /// cannot undo it.
         settings_generation: u64,
     },
+    /// Internal community hierarchy metadata attached to a group fetch.
+    GroupCommunity {
+        chat: ChatId,
+        is_community: bool,
+        is_community_announce: bool,
+        community_parent: Option<ChatId>,
+        parent_name: Option<String>,
+    },
     /// Internal pairing-code result.
     PairCode {
         result: Result<String, String>,
@@ -1291,6 +1300,7 @@ pub enum Command {
         transparent: bool,
         trim_start: f32,
         trim_duration: f32,
+        audio_duration: f32,
         include_audio: bool,
         pack_name: String,
         emojis: Vec<String>,
@@ -1303,6 +1313,7 @@ pub enum Command {
         crop: crate::model::StickerCrop,
         trim_start: f32,
         trim_duration: f32,
+        audio_duration: f32,
         include_audio: bool,
     },
     /// Internal result of `PreviewStickerLive`.
@@ -1364,7 +1375,7 @@ pub enum Command {
     PublishStatusText {
         text: String,
         background_argb: Option<u32>,
-        recipients_override: Option<Vec<ChatId>>,
+        audience: crate::gb::StatusAudienceSpec,
     },
     /// Publishes an image or auto-segmented video WhatsApp Status update (`status@broadcast`).
     PublishStatusMedia {
@@ -1372,7 +1383,15 @@ pub enum Command {
         caption: Option<String>,
         hd: bool,
         segment_secs: u32,
-        recipients_override: Option<Vec<ChatId>>,
+        audience: crate::gb::StatusAudienceSpec,
+    },
+    /// Sends a direct reply quoting a contact's WhatsApp Status (`status@broadcast`).
+    ReplyStatus {
+        sender: ChatId,
+        status_id: String,
+        status_kind: crate::gb::StatusKind,
+        status_text: Option<String>,
+        text: String,
     },
     /// Counts messages and cached media matching `filter` without deleting anything.
     PreviewSelectiveCleanup {

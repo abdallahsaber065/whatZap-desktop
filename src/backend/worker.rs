@@ -3093,15 +3093,34 @@ impl Worker {
             last.full = self.pn_tokens(&last.full);
         }
         chat.labels = self.archive.chat_labels(&chat.id).unwrap_or_default();
-        if chat.is_group() && chat.unread > 0 {
-            let ours: Vec<&str> = [self.me_pn.as_deref(), self.me_lid.as_deref()]
-                .into_iter()
-                .flatten()
-                .collect();
-            chat.unread_mention = self
-                .archive
-                .unread_mention(&chat.id, chat.unread, &ours)
-                .unwrap_or_default();
+        if chat.is_group() {
+            if let Some(parent) = chat.community_parent.as_deref() {
+                let resolved = self
+                    .archive
+                    .meta(&format!("community_name:{parent}"))
+                    .ok()
+                    .flatten()
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| {
+                        self.archive
+                            .chat(parent)
+                            .ok()
+                            .flatten()
+                            .map(|row| row.name)
+                            .filter(|s| !s.trim().is_empty() && s != "Group")
+                    });
+                chat.community_name = resolved;
+            }
+            if chat.unread > 0 {
+                let ours: Vec<&str> = [self.me_pn.as_deref(), self.me_lid.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .collect();
+                chat.unread_mention = self
+                    .archive
+                    .unread_mention(&chat.id, chat.unread, &ours)
+                    .unwrap_or_default();
+            }
         }
     }
 
@@ -3227,7 +3246,24 @@ impl Worker {
             return;
         };
         match verdict {
-            link_watch::Verdict::Healthy => return,
+            link_watch::Verdict::Healthy => {
+                // Sweep any outgoing message stuck at Pending (clock) for > 90s.
+                if let Ok(stale) = self
+                    .archive
+                    .fail_stale_pending(crate::util::now().saturating_sub(90))
+                {
+                    let mut touched = HashSet::new();
+                    for (chat, id) in stale {
+                        self.awaiting_ack.remove(&id);
+                        self.emit_message(&chat, &id);
+                        touched.insert(chat);
+                    }
+                    for chat in touched {
+                        self.emit_chat(&chat);
+                    }
+                }
+                return;
+            }
             link_watch::Verdict::Slept(asleep) => {
                 log::info!(
                     "link: resumed after {} s asleep, reconnecting",
@@ -3309,6 +3345,10 @@ impl Worker {
                 .collect();
         }
         self.retry_confirmed_message_removals();
+        // Any outgoing message still marked Pending (clock) from a previous
+        // process run will never get an in-flight completion; mark it Failed
+        // so the user can retry it with one click instead of seeing a stuck clock.
+        let _ = self.archive.fail_stale_pending(crate::util::now());
         if self.me_pn.is_some() || self.me_lid.is_some() {
             self.emit(self.me_event());
         }
@@ -5181,6 +5221,16 @@ impl Worker {
                     && (chat.group_description.is_some() || chat.left)
                     // Nor its permissions and admins, before group management.
                     && (chat.group_settings.is_some() || chat.left)
+                    // Nor its parent community hierarchy on archives created before community tracking.
+                    && (chat.left
+                        || chat.is_community
+                        || chat.community_parent.is_some()
+                        || self
+                            .archive
+                            .meta(&format!("community_checked:{}", chat.id))
+                            .ok()
+                            .flatten()
+                            .is_some())
             });
             if known {
                 return;
@@ -5291,9 +5341,26 @@ impl Worker {
                     if !numbers.is_empty() {
                         let _ = commands.send(Command::LearnNumbers(numbers));
                     }
+                    let is_community = metadata.is_parent_group;
+                    let is_community_announce = metadata.is_default_sub_group;
+                    let community_parent = metadata
+                        .parent_group_jid
+                        .as_ref()
+                        .map(Jid::to_non_ad_string);
+                    let parent_name = if let Some(parent_jid) = &metadata.parent_group_jid {
+                        client
+                            .groups()
+                            .fetch_metadata(parent_jid)
+                            .await
+                            .ok()
+                            .and_then(|parent| parent.subject)
+                            .filter(|s| !s.trim().is_empty())
+                    } else {
+                        None
+                    };
                     let _ = commands.send(Command::GroupInfo {
                         leave_generation,
-                        chat,
+                        chat: chat.clone(),
                         // Empty subjects leave cached titles intact and retry.
                         name: Some(metadata.subject.clone().unwrap_or_default()),
                         description: metadata
@@ -5318,6 +5385,13 @@ impl Worker {
                         subject_generation,
                         settings,
                         settings_generation,
+                    });
+                    let _ = commands.send(Command::GroupCommunity {
+                        chat,
+                        is_community,
+                        is_community_announce,
+                        community_parent,
+                        parent_name,
                     });
                 }
                 Err(error) => {
@@ -5493,6 +5567,18 @@ impl Worker {
                 self.recover_link_previews();
                 let _ = self.archive.retry_poll_votes();
                 self.pump_poll_votes();
+                // Backfill parent WhatsApp Community metadata once for active
+                // groups in existing archives so subgroups like "Geral" show
+                // their Community badge right in the chat list.
+                if let Ok(chats) = self.archive.chats() {
+                    for chat in chats
+                        .into_iter()
+                        .filter(|c| c.is_group() && !c.left)
+                        .take(50)
+                    {
+                        self.request_group_info(&chat.id, false);
+                    }
+                }
                 if let Some(client) = self.client.clone() {
                     let me = self.me_pn.clone().and_then(|pn| Self::jid_of(&pn));
                     let commands = self.commands.clone();
@@ -6501,7 +6587,7 @@ impl Worker {
                 if jid == crate::mentions::ALL_ID {
                     return Some(crate::mentions::everyone_ref());
                 }
-                let user = jid.split('@').next()?.to_owned();
+                let user = crate::mentions::base_user(jid).to_owned();
                 if user.is_empty() {
                     return None;
                 }
@@ -6524,6 +6610,17 @@ impl Worker {
                 .is_some_and(|chat| chat.can_mention_everyone())
     }
 
+    fn status_raw_path(&self, id: &str) -> PathBuf {
+        let safe_id: String = id
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        self.dirs
+            .media_cache_dir()
+            .join("statuses")
+            .join(format!("{safe_id}.pb"))
+    }
+
     /// Captures incoming `status@broadcast` updates (text, photo, video, revoke)
     /// for anonymous viewing, anti-delete retention, and one-click saving.
     fn ingest_status(&mut self, message: &Arc<wa::Message>, info: &MessageInfo) {
@@ -6544,7 +6641,23 @@ impl Worker {
             .name_for(&sender)
             .or_else(|| (!info.push_name.is_empty()).then(|| info.push_name.to_string()));
         let timestamp = info.timestamp.timestamp();
+        // Discard status updates already past WhatsApp's 24-hour lifetime.
+        if timestamp > 0
+            && crate::util::now().saturating_sub(timestamp) >= crate::gb::STATUS_EXPIRY_SECS
+        {
+            return;
+        }
         let id = info.id.to_string();
+        // Cache the raw protobuf so replying to this status builds an authentic
+        // WhatsApp quoted-status ContextInfo.
+        let raw_path = self.status_raw_path(&id);
+        let raw_bytes = message.encode_to_vec();
+        tokio::spawn(async move {
+            if let Some(parent) = raw_path.parent() {
+                let _ = tokio::fs::create_dir_all(parent).await;
+            }
+            let _ = tokio::fs::write(&raw_path, &raw_bytes).await;
+        });
 
         if let Some(image) = base.image_message.as_option() {
             let mime = image.mimetype.clone().or_else(|| Some("image/jpeg".into()));
@@ -9932,12 +10045,14 @@ impl Worker {
                 height,
                 crop,
                 turns,
+                strokes,
             } => {
                 let commands = self.commands.clone();
                 let dir = self.dirs.media_cache_dir().join("edited");
                 tokio::task::spawn_blocking(move || {
-                    let result =
-                        super::picture_edit::write(&source, width, height, crop, turns, &dir);
+                    let result = super::picture_edit::write(
+                        &source, width, height, crop, turns, &strokes, &dir,
+                    );
                     let _ = commands.send(Command::PictureEdited { target, result });
                 });
             }
@@ -10381,6 +10496,7 @@ impl Worker {
                 transparent,
                 trim_start,
                 trim_duration,
+                audio_duration,
                 include_audio,
                 pack_name,
                 emojis,
@@ -10395,6 +10511,7 @@ impl Worker {
                         transparent,
                         trim_start,
                         trim_duration,
+                        audio_duration,
                         include_audio,
                         &pack_name,
                         &emojis,
@@ -10430,6 +10547,7 @@ impl Worker {
                 crop,
                 trim_start,
                 trim_duration,
+                audio_duration,
                 include_audio,
             } => {
                 let commands = self.commands.clone();
@@ -10440,6 +10558,7 @@ impl Worker {
                         crop,
                         trim_start,
                         trim_duration,
+                        audio_duration,
                         include_audio,
                         &dir,
                     );
@@ -10618,15 +10737,22 @@ impl Worker {
             Command::PublishStatusText {
                 text,
                 background_argb,
-                recipients_override,
-            } => self.publish_status_text(text, background_argb, recipients_override),
+                audience,
+            } => self.publish_status_text(text, background_argb, audience),
             Command::PublishStatusMedia {
                 path,
                 caption,
                 hd,
                 segment_secs,
-                recipients_override,
-            } => self.publish_status_media(path, caption, hd, segment_secs, recipients_override),
+                audience,
+            } => self.publish_status_media(path, caption, hd, segment_secs, audience),
+            Command::ReplyStatus {
+                sender,
+                status_id,
+                status_kind,
+                status_text,
+                text,
+            } => self.reply_status(sender, status_id, status_kind, status_text, text),
             Command::PreviewSelectiveCleanup { filter } => {
                 self.preview_selective_cleanup(filter);
             }
@@ -11339,6 +11465,56 @@ impl Worker {
                         expiration,
                         ephemeral_setting_timestamp.unwrap_or_default(),
                     );
+                }
+                let _ = self
+                    .archive
+                    .set_meta(&format!("community_checked:{chat}"), "1");
+                self.emit_chat(&chat);
+            }
+            Command::GroupCommunity {
+                chat,
+                is_community,
+                is_community_announce,
+                community_parent,
+                parent_name,
+            } => {
+                let _ = self.archive.set_group_community(
+                    &chat,
+                    is_community,
+                    is_community_announce,
+                    community_parent.as_deref(),
+                );
+                let _ = self
+                    .archive
+                    .set_meta(&format!("community_checked:{chat}"), "1");
+                if is_community
+                    && let Ok(Some(row)) = self.archive.chat(&chat)
+                    && !row.name.trim().is_empty()
+                    && row.name != "Group"
+                {
+                    let _ = self
+                        .archive
+                        .set_meta(&format!("community_name:{chat}"), row.name.trim());
+                    if let Ok(children) = self.archive.community_children(&chat) {
+                        for child in children {
+                            self.emit_chat(&child);
+                        }
+                    }
+                }
+                if let (Some(parent), Some(pname)) =
+                    (community_parent.as_deref(), parent_name.as_deref())
+                    && !pname.trim().is_empty()
+                {
+                    let _ = self
+                        .archive
+                        .set_meta(&format!("community_name:{parent}"), pname.trim());
+                    if let Ok(siblings) = self.archive.community_children(parent) {
+                        for sibling in siblings {
+                            if sibling != chat {
+                                self.emit_chat(&sibling);
+                            }
+                        }
+                    }
                 }
                 self.emit_chat(&chat);
             }
@@ -14781,11 +14957,121 @@ impl Worker {
         });
     }
 
+    /// Sends a direct message replying to a contact's WhatsApp Status,
+    /// quoting `status@broadcast` so both our conversation and the recipient's
+    /// WhatsApp display the status mention card.
+    fn reply_status(
+        &mut self,
+        sender: ChatId,
+        status_id: String,
+        status_kind: crate::gb::StatusKind,
+        status_text: Option<String>,
+        text: String,
+    ) {
+        let chat = self.canonical_str(&sender);
+        let (Some(client), Some(jid)) = (self.connected_client(), Self::jid_of(&chat)) else {
+            self.emit(Event::Error("Not connected to WhatsApp".to_owned()));
+            return;
+        };
+        let status_jid: Jid = "status@broadcast".parse().expect("valid status jid");
+        let original = std::fs::read(self.status_raw_path(&status_id))
+            .ok()
+            .and_then(|bytes| wa::Message::decode_from_slice(&bytes).ok())
+            .unwrap_or_else(|| {
+                let mut msg = wa::Message::default();
+                match status_kind {
+                    crate::gb::StatusKind::Text => {
+                        msg.conversation = Some(status_text.clone().unwrap_or_default());
+                    }
+                    crate::gb::StatusKind::Image => {
+                        let mut img = wa::message::ImageMessage::default();
+                        img.caption = status_text.clone();
+                        msg.image_message = MessageField::some(img);
+                    }
+                    crate::gb::StatusKind::Video => {
+                        let mut vid = wa::message::VideoMessage::default();
+                        vid.caption = status_text.clone();
+                        msg.video_message = MessageField::some(vid);
+                    }
+                }
+                msg
+            });
+        let mut context = whatsapp_rust::wacore::proto_helpers::build_quote_context_with_info(
+            status_id.clone(),
+            &jid,
+            &status_jid,
+            &jid,
+            &original,
+        );
+        context.remote_jid = Some("status@broadcast".to_owned());
+        silence_everyone(&mut context);
+
+        let summary = {
+            let kind_tag = match status_kind {
+                crate::gb::StatusKind::Text => "Status",
+                crate::gb::StatusKind::Image => "Status · Foto",
+                crate::gb::StatusKind::Video => "Status · Vídeo",
+            };
+            match status_text
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(body) => format!("{kind_tag}: {body}"),
+                None => kind_tag.to_owned(),
+            }
+        };
+        let shown = Quoted {
+            labelled: None,
+            chat: Some("status@broadcast".to_owned()),
+            mentions: Vec::new(),
+            id: status_id,
+            sender_name: self.name_for(&chat),
+            sender: chat.clone(),
+            summary,
+        };
+
+        let (mut message, content, thumbnail) =
+            self.compose_text(text, Some(context), &[], None);
+        let expiration = self.apply_ephemeral(&chat, &mut message);
+        let id = client.generate_message_id().into_string();
+        let row = Message {
+            id: id.clone(),
+            chat: chat.clone(),
+            sender: self.me(),
+            sender_name: None,
+            from_me: true,
+            timestamp: crate::util::now(),
+            content,
+            status: Delivery::Pending,
+            delivered_at: None,
+            read_at: None,
+            quoted: Some(shown),
+            reactions: Vec::new(),
+            history_order: None,
+            edited: false,
+            mentions: Vec::new(),
+            forwarded: false,
+            thumbnail,
+        };
+        self.store_message(row, Some(message.encode_to_vec()), None);
+        tokio::spawn(send_outgoing(
+            client,
+            self.commands.clone(),
+            chat,
+            jid,
+            id,
+            message,
+            expiration,
+            None,
+        ));
+    }
+
     /// Resolves the eligible user-JID audience and wire privacy mode for publishing a Status.
     fn resolve_status_recipients(
         &self,
         client: &Client,
-        recipients_override: Option<Vec<ChatId>>,
+        audience: crate::gb::StatusAudienceSpec,
     ) -> Result<(Vec<Jid>, whatsapp_rust::StatusPrivacySetting), String> {
         use wa::sync_action_value::status_privacy_action::StatusDistributionMode;
         use whatsapp_rust::StatusPrivacySetting;
@@ -14817,18 +15103,6 @@ impl Worker {
             }
         };
 
-        if let Some(override_list) = recipients_override {
-            let mut recipients = Vec::new();
-            let mut seen = HashSet::new();
-            for id in override_list {
-                push_unique(&mut recipients, &mut seen, &id);
-            }
-            if recipients.is_empty() {
-                return Err("No valid recipients selected for Status".to_owned());
-            }
-            return Ok((recipients, StatusPrivacySetting::AllowList));
-        }
-
         let mut all_local: Vec<Jid> = Vec::new();
         let mut all_seen: HashSet<String> = HashSet::new();
         if let Ok(contacts) = self.archive.contacts() {
@@ -14842,6 +15116,52 @@ impl Worker {
                     push_unique(&mut all_local, &mut all_seen, &chat.id);
                 }
             }
+        }
+
+        match audience.mode {
+            crate::gb::StatusAudienceMode::OnlyShareWith => {
+                let mut recipients = Vec::new();
+                let mut seen = HashSet::new();
+                for id in audience.jids {
+                    push_unique(&mut recipients, &mut seen, &id);
+                }
+                if recipients.is_empty() {
+                    return Err("No valid recipients selected for Status".to_owned());
+                }
+                return Ok((recipients, StatusPrivacySetting::AllowList));
+            }
+            crate::gb::StatusAudienceMode::Exclude => {
+                let mut denied: HashSet<String> = HashSet::new();
+                for raw in audience.jids {
+                    if let Ok(parsed) = raw.parse::<Jid>() {
+                        let bare = parsed.to_non_ad();
+                        denied.insert(bare.to_string());
+                        denied.insert(self.canonical(&bare));
+                    } else {
+                        denied.insert(self.canonical_str(&raw));
+                    }
+                }
+                let recipients: Vec<Jid> = all_local
+                    .into_iter()
+                    .filter(|jid| {
+                        !denied.contains(&jid.to_string()) && !denied.contains(&self.canonical(jid))
+                    })
+                    .collect();
+                if recipients.is_empty() {
+                    return Err("No eligible contacts remain after excluding selected contacts".to_owned());
+                }
+                return Ok((recipients, StatusPrivacySetting::DenyList));
+            }
+            crate::gb::StatusAudienceMode::Contacts => {
+                if all_local.is_empty() {
+                    return Err(
+                        "No known contacts available to publish Status. Sync contacts first."
+                            .to_owned(),
+                    );
+                }
+                return Ok((all_local, StatusPrivacySetting::Contacts));
+            }
+            crate::gb::StatusAudienceMode::Default => {}
         }
 
         let Some(audience) = client.status().audience() else {
@@ -14926,7 +15246,7 @@ impl Worker {
         &self,
         text: String,
         background_argb: Option<u32>,
-        recipients_override: Option<Vec<ChatId>>,
+        audience: crate::gb::StatusAudienceSpec,
     ) {
         let trimmed = text.trim();
         if trimmed.is_empty() {
@@ -14941,14 +15261,13 @@ impl Worker {
             )));
             return;
         };
-        let (recipients, privacy) =
-            match self.resolve_status_recipients(&client, recipients_override) {
-                Ok(resolved) => resolved,
-                Err(error) => {
-                    self.emit(Event::StatusPublished(Err(error)));
-                    return;
-                }
-            };
+        let (recipients, privacy) = match self.resolve_status_recipients(&client, audience) {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                self.emit(Event::StatusPublished(Err(error)));
+                return;
+            }
+        };
         let bg = background_argb.unwrap_or(0xFF1E6E4F);
         let text = trimmed.to_owned();
         let events = self.events.clone();
@@ -14979,7 +15298,7 @@ impl Worker {
         caption: Option<String>,
         hd: bool,
         segment_secs: u32,
-        recipients_override: Option<Vec<ChatId>>,
+        audience: crate::gb::StatusAudienceSpec,
     ) {
         let Some(client) = self.connected_client() else {
             self.emit(Event::StatusPublished(Err(
@@ -14987,14 +15306,13 @@ impl Worker {
             )));
             return;
         };
-        let (recipients, privacy) =
-            match self.resolve_status_recipients(&client, recipients_override) {
-                Ok(resolved) => resolved,
-                Err(error) => {
-                    self.emit(Event::StatusPublished(Err(error)));
-                    return;
-                }
-            };
+        let (recipients, privacy) = match self.resolve_status_recipients(&client, audience) {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                self.emit(Event::StatusPublished(Err(error)));
+                return;
+            }
+        };
         let caption = caption.filter(|c| !c.trim().is_empty());
         let events = self.events.clone();
         let waker = self.waker.clone();
@@ -15554,51 +15872,76 @@ async fn send_outgoing(
     let result = async {
         if jid.is_group() {
             // Uses whatsapp-rust's send cache; only a miss queries the server,
-            // exactly as encryption would. No separate burst of metadata queries.
-            let group = client
-                .groups()
-                .routing_info(&jid)
-                .await
-                .map_err(|error| error.to_string())?;
-            let lids = group
-                .participants
-                .iter()
-                .filter(|jid| jid.is_lid())
-                .filter_map(|lid| {
-                    group
-                        .phone_jid_for_lid_user(lid.user_base())
-                        .map(|pn| (lid.user_base().to_owned(), pn.user_base().to_owned()))
-                })
-                .collect();
-            let recipients = group
-                .participants
-                .iter()
-                .map(Jid::to_non_ad_string)
-                .collect();
-            let (stored, mut saved) = mpsc::unbounded_channel();
-            commands
-                .send(Command::GroupRecipients {
-                    chat: chat.clone(),
-                    id: id.clone(),
-                    recipients,
-                    lids,
-                    stored,
-                })
-                .map_err(|_| "The application is shutting down".to_owned())?;
-            if saved.recv().await != Some(true) {
-                return Err("Could not save the group message recipients".to_owned());
+            // exactly as encryption would. Bounded timeout so a slow routing
+            // lookup never leaves the outgoing message stuck at the clock icon.
+            if let Ok(Ok(group)) = tokio::time::timeout(
+                Duration::from_secs(15),
+                client.groups().routing_info(&jid),
+            )
+            .await
+            {
+                let lids = group
+                    .participants
+                    .iter()
+                    .filter(|jid| jid.is_lid())
+                    .filter_map(|lid| {
+                        group
+                            .phone_jid_for_lid_user(lid.user_base())
+                            .map(|pn| (lid.user_base().to_owned(), pn.user_base().to_owned()))
+                    })
+                    .collect();
+                let recipients = group
+                    .participants
+                    .iter()
+                    .map(Jid::to_non_ad_string)
+                    .collect();
+                let (stored, mut saved) = mpsc::unbounded_channel();
+                if commands
+                    .send(Command::GroupRecipients {
+                        chat: chat.clone(),
+                        id: id.clone(),
+                        recipients,
+                        lids,
+                        stored,
+                    })
+                    .is_ok()
+                {
+                    let _ = tokio::time::timeout(Duration::from_secs(5), saved.recv()).await;
+                }
             }
         }
         let message_id = whatsapp_rust::MessageId::new(&id).map_err(|error| error.to_string())?;
-        let mut options = SendOptions::default().with_message_id(message_id);
-        if let Some(expiration) = ephemeral_expiration {
-            options = options.with_ephemeral_expiration(expiration);
-        }
-        client
-            .send(whatsapp_rust::SendRequest::new(&jid, message).with_options(options))
+        let mut last_err = String::new();
+        for attempt in 0..2 {
+            let mut options = SendOptions::default().with_message_id(message_id.clone());
+            if let Some(expiration) = ephemeral_expiration {
+                options = options.with_ephemeral_expiration(expiration);
+            }
+            match tokio::time::timeout(
+                Duration::from_secs(25),
+                client.send(whatsapp_rust::SendRequest::new(&jid, message.clone()).with_options(options)),
+            )
             .await
-            .map_err(|error| error.to_string())?;
-        Ok(())
+            {
+                Ok(Ok(_)) => return Ok(()),
+                Ok(Err(error)) => last_err = error.to_string(),
+                Err(_) => last_err = "Timed out sending message".to_owned(),
+            }
+            if attempt == 0 {
+                // Brief wait for a transient reconnect before one automatic retry
+                // with the exact same MessageId (server deduplicates cleanly).
+                for _ in 0..8 {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    if client.is_socket_connected() {
+                        break;
+                    }
+                }
+                if !client.is_socket_connected() {
+                    break;
+                }
+            }
+        }
+        Err(last_err)
     }
     .await;
     if let Some(done) = done {

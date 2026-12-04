@@ -1696,9 +1696,34 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
         } else {
             super::blocking::compact_tag_info(app, ui, &chat.id)
         };
+        let comm_tag: Option<(f32, String)> = if blur_row || tag_info.is_some() {
+            None
+        } else if let Some(comm) = chat.community_name.as_deref().filter(|s| !s.is_empty()) {
+            let clipped = if comm.chars().count() > 18 {
+                let head: String = comm.chars().take(17).collect();
+                format!("{head}…")
+            } else {
+                comm.to_owned()
+            };
+            let galley = ui.painter().layout_no_wrap(
+                clipped.clone(),
+                theme::semibold(10.5),
+                palette.accent,
+            );
+            Some((galley.size().x + 12.0, clipped))
+        } else if chat.is_community {
+            let label = crate::i18n::gettext(app.locale, "Community").into_owned();
+            let galley = ui
+                .painter()
+                .layout_no_wrap(label.clone(), theme::semibold(10.5), palette.accent);
+            Some((galley.size().x + 12.0, label))
+        } else {
+            None
+        };
         let tag_reserve = tag_info
             .as_ref()
-            .map_or(0.0, |(width, _, _)| width + 6.0);
+            .map_or(0.0, |(width, _, _)| width + 6.0)
+            + comm_tag.as_ref().map_or(0.0, |(width, _)| width + 6.0);
         let name_width = (right - stamp_galley.size().x - 8.0 - left - tag_reserve).max(0.0);
         let name_font = if unread {
             theme::semibold(14.5)
@@ -1722,6 +1747,28 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
                     pos2(tag_x, name_top - 1.0),
                     label.as_ref(),
                     likelihood,
+                );
+            }
+        } else if let Some((tag_w, label)) = comm_tag {
+            let tag_x = (left + name.size().x + 6.0)
+                .min(right - stamp_galley.size().x - 8.0 - tag_w);
+            if tag_x >= left + 20.0 {
+                let galley = ui
+                    .painter()
+                    .layout_no_wrap(label, theme::semibold(10.5), palette.accent);
+                let size = vec2(galley.size().x + 12.0, galley.size().y + 4.0);
+                let pill = Rect::from_min_size(pos2(tag_x, name_top - 1.0), size);
+                ui.painter().rect(
+                    pill,
+                    egui::CornerRadius::same(99),
+                    palette.accent.gamma_multiply(0.15),
+                    egui::Stroke::new(1.0, palette.accent.gamma_multiply(0.45)),
+                    egui::StrokeKind::Inside,
+                );
+                ui.painter().galley(
+                    pos2(pill.left() + 6.0, pill.top() + 2.0),
+                    galley,
+                    palette.accent,
                 );
             }
         }

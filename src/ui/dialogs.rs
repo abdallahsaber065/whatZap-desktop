@@ -2066,6 +2066,10 @@ fn sticker_maker(app: &mut App, ui: &mut egui::Ui) {
         draft.trim_duration = draft.trim_duration.clamp(1.0_f32.min(max_dur), max_dur);
         let max_start = (total - draft.trim_duration).max(0.0);
         draft.trim_start = draft.trim_start.clamp(0.0, max_start);
+        let max_audio_dur = (total - draft.trim_start).clamp(1.0_f32.min(total), 60.0);
+        draft.audio_duration = draft
+            .audio_duration
+            .clamp(1.0_f32.min(max_audio_dur), max_audio_dur);
         let mut refresh_preview = false;
         if max_start > 0.1 {
             ui.horizontal(|ui| {
@@ -2095,13 +2099,13 @@ fn sticker_maker(app: &mut App, ui: &mut egui::Ui) {
         }
         if max_dur > 1.0 {
             ui.horizontal(|ui| {
-                theme::text(
-                    ui,
+                let dur_label = if draft.has_audio && draft.include_audio {
+                    gettext(locale, "Video loop ({s}s)")
+                } else {
                     gettext(locale, "Duration ({s}s)")
-                        .replace("{s}", &format!("{:.1}", draft.trim_duration)),
-                    theme::regular(12.5),
-                    palette.secondary,
-                );
+                }
+                .replace("{s}", &format!("{:.1}", draft.trim_duration));
+                theme::text(ui, dur_label, theme::regular(12.5), palette.secondary);
                 ui.spacing_mut().slider_width = ui.available_width() - 8.0;
                 let resp = ui.add(
                     egui::Slider::new(&mut draft.trim_duration, 1.0..=max_dur).show_value(false),
@@ -2125,6 +2129,25 @@ fn sticker_maker(app: &mut App, ui: &mut egui::Ui) {
                     refresh_preview = true;
                 }
             });
+            if draft.include_audio && max_audio_dur > 1.0 {
+                ui.horizontal(|ui| {
+                    theme::text(
+                        ui,
+                        gettext(locale, "Audio duration ({s}s · up to 60s)")
+                            .replace("{s}", &format!("{:.1}", draft.audio_duration)),
+                        theme::regular(12.5),
+                        palette.secondary,
+                    );
+                    ui.spacing_mut().slider_width = ui.available_width() - 8.0;
+                    let resp = ui.add(
+                        egui::Slider::new(&mut draft.audio_duration, 1.0..=max_audio_dur)
+                            .show_value(false),
+                    );
+                    if resp.drag_stopped() && draft.live_preview_active {
+                        refresh_preview = true;
+                    }
+                });
+            }
         } else {
             draft.include_audio = false;
             theme::text(

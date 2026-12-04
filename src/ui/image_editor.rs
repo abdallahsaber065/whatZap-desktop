@@ -1,13 +1,17 @@
-//! Crops and turns a staged picture over the whole window, before it is sent.
+//! Crops, paints, blurs, and turns a staged picture over the whole window,
+//! before it is sent.
 
 use egui::{Align, Color32, Layout, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
 
 use super::widgets;
 use crate::app::{App, Pending};
-use crate::model::{Action, CropEdge, PictureCrop, PictureSource};
+use crate::model::{
+    Action, CropEdge, PictureCrop, PictureEditTool, PictureSource, PictureStroke,
+    PictureStrokeKind,
+};
 use crate::theme::{self, Icon};
 
-/// Room left around the cropper, in points.
+/// Room left around the editor, in points.
 const MARGIN: f32 = 28.0;
 /// Height of the row of controls above and below the picture.
 const BAR: f32 = 44.0;
@@ -17,16 +21,29 @@ const HANDLE: f32 = 13.0;
 const GRIP: f32 = 22.0;
 /// The crop's border, in points.
 const BORDER: f32 = 2.0;
-/// The round button that keeps the crop, like the composer's send button.
+/// The round button that keeps the edit, like the composer's send button.
 const KEEP: f32 = 36.0;
 
-/// A change asked for by the controls under the picture. It is recorded while
+/// Preset colors offered for the freehand Paint brush.
+const BRUSH_COLORS: [([u8; 4], &str); 8] = [
+    ([239, 68, 68, 255], "Red"),
+    ([249, 115, 22, 255], "Orange"),
+    ([250, 204, 21, 255], "Yellow"),
+    ([34, 197, 94, 255], "Green"),
+    ([6, 182, 212, 255], "Cyan"),
+    ([59, 130, 246, 255], "Blue"),
+    ([255, 255, 255, 255], "White"),
+    ([17, 24, 39, 255], "Black"),
+];
+
+/// A change asked for by the controls around the picture. It is recorded while
 /// the window is drawn and applied afterwards, so the edit is not consumed
 /// from inside the closure that borrows it.
 #[derive(Clone, Copy)]
 enum Change {
     Reset,
     Turn { clockwise: bool },
+    Undo,
 }
 
 /// The cropper's layer.
@@ -81,49 +98,187 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             if let Some(id) = texture(ui, &source, pasted.as_ref(), picture.size()) {
                 paint_turned(ui, id, picture, edit.turns);
             }
-            // The region is kept in the picture's pixels, so a drag is turned
-            // into pixels before it is applied.
-            let moving = ui.interact(
-                to_screen(edit.crop, picture, scale),
-                ui.scope_id().with("crop-inside"),
-                // `Sense::DRAG` is not focusable: a drag needs the pointer,
-                // and a focusable area is a nameless Tab stop.
-                Sense::DRAG,
-            );
-            if moving.dragged() {
-                let delta = moving.drag_delta() / scale;
-                edit.crop = edit.crop.drag(
-                    CropEdge::Inside,
-                    delta.x.round() as i64,
-                    delta.y.round() as i64,
-                    wide,
-                    tall,
-                );
-            }
-            for (edge, at) in handles(to_screen(edit.crop, picture, scale)) {
-                let grip = Rect::from_center_size(at, Vec2::splat(GRIP));
-                let response = ui
-                    .interact(
-                        grip,
-                        ui.scope_id().with(("crop-edge", edge as u8)),
+            paint_strokes(ui, &edit.strokes, picture, scale);
+            let crop_rect = to_screen(edit.crop, picture, scale);
+            match edit.tool {
+                PictureEditTool::Crop => {
+                    // The region is kept in the picture's pixels, so a drag is
+                    // turned into pixels before it is applied.
+                    let moving = ui.interact(
+                        crop_rect,
+                        ui.scope_id().with("crop-inside"),
+                        // `Sense::DRAG` is not focusable: a drag needs the pointer,
+                        // and a focusable area is a nameless Tab stop.
                         Sense::DRAG,
-                    )
-                    .on_hover_cursor(cursor(edge));
-                if response.dragged() {
-                    let delta = response.drag_delta() / scale;
-                    edit.crop = edit.crop.drag(
-                        edge,
-                        delta.x.round() as i64,
-                        delta.y.round() as i64,
-                        wide,
-                        tall,
                     );
+                    if moving.dragged() {
+                        let delta = moving.drag_delta() / scale;
+                        edit.crop = edit.crop.drag(
+                            CropEdge::Inside,
+                            delta.x.round() as i64,
+                            delta.y.round() as i64,
+                            wide,
+                            tall,
+                        );
+                    }
+                    for (edge, at) in handles(to_screen(edit.crop, picture, scale)) {
+                        let grip = Rect::from_center_size(at, Vec2::splat(GRIP));
+                        let response = ui
+                            .interact(
+                                grip,
+                                ui.scope_id().with(("crop-edge", edge as u8)),
+                                Sense::DRAG,
+                            )
+                            .on_hover_cursor(cursor(edge));
+                        if response.dragged() {
+                            let delta = response.drag_delta() / scale;
+                            edit.crop = edit.crop.drag(
+                                edge,
+                                delta.x.round() as i64,
+                                delta.y.round() as i64,
+                                wide,
+                                tall,
+                            );
+                        }
+                    }
+                    shade_outside(ui, palette, picture, to_screen(edit.crop, picture, scale));
+                }
+                PictureEditTool::Paint | PictureEditTool::Blur => {
+                    shade_outside_only(ui, palette, picture, crop_rect);
+                    let longest = wide.max(tall).max(1) as f32;
+                    let brush_px = (edit.brush_size_frac * longest).max(4.0);
+                    let draw_id = ui.scope_id().with("draw-canvas");
+                    let draw_resp = ui
+                        .interact(picture, draw_id, Sense::DRAG)
+                        .on_hover_cursor(egui::CursorIcon::Crosshair);
+                    let active_key = draw_id.with("active");
+                    let to_pixel = |pos: Pos2| -> [f32; 2] {
+                        [
+                            ((pos.x - picture.min.x) / scale).clamp(0.0, wide as f32),
+                            ((pos.y - picture.min.y) / scale).clamp(0.0, tall as f32),
+                        ]
+                    };
+                    if draw_resp.drag_started()
+                        && let Some(pos) = draw_resp.interact_pointer_pos()
+                    {
+                        let kind = match edit.tool {
+                            PictureEditTool::Paint => PictureStrokeKind::Paint {
+                                color: edit.brush_color,
+                            },
+                            PictureEditTool::Blur => PictureStrokeKind::Blur,
+                            PictureEditTool::Crop => unreachable!(),
+                        };
+                        edit.strokes.push(PictureStroke {
+                            kind,
+                            width: brush_px,
+                            points: vec![to_pixel(pos)],
+                        });
+                        ui.ctx().data_mut(|d| d.insert_temp(active_key, true));
+                    } else if draw_resp.dragged()
+                        && ui.ctx().data(|d| d.get_temp::<bool>(active_key).unwrap_or(false))
+                        && let Some(pos) = draw_resp.interact_pointer_pos()
+                    {
+                        let pt = to_pixel(pos);
+                        if let Some(stroke) = edit.strokes.last_mut() {
+                            let min_step = (brush_px * 0.12).max(1.5);
+                            let should_push = stroke.points.last().is_none_or(|last| {
+                                let dx = pt[0] - last[0];
+                                let dy = pt[1] - last[1];
+                                dx * dx + dy * dy >= min_step * min_step
+                            });
+                            if should_push {
+                                stroke.points.push(pt);
+                            }
+                        }
+                    } else if !draw_resp.dragged() {
+                        ui.ctx().data_mut(|d| d.insert_temp(active_key, false));
+                    }
+                    if let Some(hover) = draw_resp.hover_pos() {
+                        let r = (brush_px * scale * 0.5).max(3.0);
+                        let ring_color = match edit.tool {
+                            PictureEditTool::Paint => Color32::from_rgba_unmultiplied(
+                                edit.brush_color[0],
+                                edit.brush_color[1],
+                                edit.brush_color[2],
+                                230,
+                            ),
+                            PictureEditTool::Blur => Color32::from_rgba_unmultiplied(220, 230, 240, 220),
+                            PictureEditTool::Crop => palette.accent,
+                        };
+                        let clipped = ui.painter().with_clip_rect(picture);
+                        clipped.circle_stroke(hover, r + 1.0, Stroke::new(1.5, Color32::from_black_alpha(150)));
+                        clipped.circle_stroke(hover, r, Stroke::new(1.5, ring_color));
+                    }
                 }
             }
-            shade_outside(ui, palette, picture, to_screen(edit.crop, picture, scale));
+            let top_right_w = 104.0;
+            let top_left = Rect::from_min_max(
+                top.min,
+                pos2((top.max.x - top_right_w).max(top.min.x), top.max.y),
+            );
+            let top_right = Rect::from_min_max(pos2(top_left.max.x, top.min.y), top.max);
             ui.scope_builder(
                 egui::UiBuilder::new()
-                    .max_rect(top)
+                    .max_rect(top_left)
+                    .layout(Layout::left_to_right(Align::Center)),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let crop_label = crate::i18n::gettext(locale, "Crop");
+                    if theme::soft_button(
+                        ui,
+                        &palette,
+                        Some(Icon::Maximize),
+                        &crop_label,
+                        edit.tool == PictureEditTool::Crop,
+                    )
+                    .clicked()
+                    {
+                        edit.tool = PictureEditTool::Crop;
+                    }
+                    let paint_label = crate::i18n::gettext(locale, "Paint");
+                    if theme::soft_button(
+                        ui,
+                        &palette,
+                        Some(Icon::Pencil),
+                        &paint_label,
+                        edit.tool == PictureEditTool::Paint,
+                    )
+                    .clicked()
+                    {
+                        edit.tool = PictureEditTool::Paint;
+                    }
+                    let blur_label = crate::i18n::gettext(locale, "Blur");
+                    if theme::soft_button(
+                        ui,
+                        &palette,
+                        Some(Icon::EyeOff),
+                        &blur_label,
+                        edit.tool == PictureEditTool::Blur,
+                    )
+                    .clicked()
+                    {
+                        edit.tool = PictureEditTool::Blur;
+                    }
+                    if !edit.strokes.is_empty() {
+                        let undo_label = crate::i18n::gettext(locale, "Undo");
+                        if theme::soft_button(
+                            ui,
+                            &palette,
+                            Some(Icon::RotateLeft),
+                            &undo_label,
+                            false,
+                        )
+                        .on_hover_text("Ctrl+Z")
+                        .clicked()
+                        {
+                            change = Some(Change::Undo);
+                        }
+                    }
+                },
+            );
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(top_right)
                     .layout(Layout::right_to_left(Align::Center)),
                 |ui| {
                     let close = crate::i18n::gettext(locale, "Cancel (Esc)");
@@ -156,9 +311,82 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     }
                 },
             );
+            let bottom_right_w = 190.0;
+            let bottom_left = Rect::from_min_max(
+                bottom.min,
+                pos2((bottom.max.x - bottom_right_w).max(bottom.min.x), bottom.max.y),
+            );
+            let bottom_right = Rect::from_min_max(pos2(bottom_left.max.x, bottom.min.y), bottom.max);
+            if edit.tool != PictureEditTool::Crop {
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(bottom_left)
+                        .layout(Layout::left_to_right(Align::Center)),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if edit.tool == PictureEditTool::Paint {
+                            for (rgba, name) in BRUSH_COLORS {
+                                let label = crate::i18n::gettext(locale, name);
+                                if color_swatch(
+                                    ui,
+                                    &palette,
+                                    rgba,
+                                    edit.brush_color == rgba,
+                                    &label,
+                                )
+                                .clicked()
+                                {
+                                    edit.brush_color = rgba;
+                                }
+                            }
+                            ui.add_space(6.0);
+                        }
+                        let size_label = if edit.tool == PictureEditTool::Blur {
+                            crate::i18n::gettext(locale, "Blur size")
+                        } else {
+                            crate::i18n::gettext(locale, "Brush size")
+                        };
+                        ui.label(
+                            egui::RichText::new(size_label)
+                                .font(theme::medium(12.0))
+                                .color(palette.secondary),
+                        );
+                        ui.spacing_mut().slider_width = 96.0;
+                        let min_frac = if edit.tool == PictureEditTool::Blur {
+                            0.012
+                        } else {
+                            0.008
+                        };
+                        edit.brush_size_frac = edit.brush_size_frac.clamp(min_frac, 0.09);
+                        ui.add(
+                            egui::Slider::new(&mut edit.brush_size_frac, min_frac..=0.09)
+                                .show_value(false),
+                        );
+                        let dot_r = (2.5 + (edit.brush_size_frac / 0.09) * 8.5).clamp(2.5, 11.0);
+                        let (dot_rect, _) =
+                            ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
+                        let dot_fill = if edit.tool == PictureEditTool::Paint {
+                            Color32::from_rgba_unmultiplied(
+                                edit.brush_color[0],
+                                edit.brush_color[1],
+                                edit.brush_color[2],
+                                255,
+                            )
+                        } else {
+                            Color32::from_rgba_unmultiplied(180, 192, 206, 210)
+                        };
+                        ui.painter().circle_filled(dot_rect.center(), dot_r, dot_fill);
+                        ui.painter().circle_stroke(
+                            dot_rect.center(),
+                            dot_r,
+                            Stroke::new(1.0, palette.outline),
+                        );
+                    },
+                );
+            }
             ui.scope_builder(
                 egui::UiBuilder::new()
-                    .max_rect(bottom)
+                    .max_rect(bottom_right)
                     .layout(Layout::right_to_left(Align::Center)),
                 |ui| {
                     let reset = crate::i18n::gettext(locale, "Reset");
@@ -197,6 +425,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     match change {
         Some(Change::Reset) => edit = edit.reset(),
         Some(Change::Turn { clockwise }) => edit = edit.turned(clockwise),
+        Some(Change::Undo) => {
+            edit.strokes.pop();
+        }
         None => {}
     }
     app.picture_edit = Some(edit);
@@ -359,6 +590,119 @@ fn cursor(edge: CropEdge) -> egui::CursorIcon {
         CropEdge::TopRight | CropEdge::BottomLeft => egui::CursorIcon::ResizeNeSw,
         CropEdge::Inside => egui::CursorIcon::Grab,
     }
+}
+
+/// Renders freehand paint and blur strokes over `picture`, clipped to its bounds.
+fn paint_strokes(ui: &egui::Ui, strokes: &[PictureStroke], picture: Rect, scale: f32) {
+    if strokes.is_empty() {
+        return;
+    }
+    let painter = ui.painter().with_clip_rect(picture);
+    for stroke in strokes {
+        if stroke.points.is_empty() {
+            continue;
+        }
+        let width = (stroke.width * scale).max(2.0);
+        let radius = width * 0.5;
+        let to_pos = |&[x, y]: &[f32; 2]| picture.min + vec2(x * scale, y * scale);
+        match stroke.kind {
+            PictureStrokeKind::Paint { color } => {
+                let c = Color32::from_rgba_unmultiplied(color[0], color[1], color[2], color[3]);
+                let mut prev: Option<Pos2> = None;
+                for pt in &stroke.points {
+                    let pos = to_pos(pt);
+                    if let Some(a) = prev {
+                        painter.line_segment([a, pos], Stroke::new(width, c));
+                    }
+                    painter.circle_filled(pos, radius, c);
+                    prev = Some(pos);
+                }
+            }
+            PictureStrokeKind::Blur => {
+                // Multi-pass frosted mosaic preview; final export applies real
+                // downscale-mosaic + Gaussian blur directly onto the pixels.
+                let outer = Color32::from_rgba_unmultiplied(150, 160, 174, 155);
+                let inner = Color32::from_rgba_unmultiplied(226, 232, 240, 95);
+                let tile = Color32::from_rgba_unmultiplied(40, 48, 58, 70);
+                let mut prev: Option<Pos2> = None;
+                for pt in &stroke.points {
+                    let pos = to_pos(pt);
+                    if let Some(a) = prev {
+                        painter.line_segment([a, pos], Stroke::new(width, outer));
+                        painter.line_segment([a, pos], Stroke::new((width * 0.65).max(1.5), inner));
+                    }
+                    painter.circle_filled(pos, radius, outer);
+                    painter.circle_filled(pos, radius * 0.65, inner);
+                    // Subtle mosaic tile markers along the blurred stroke.
+                    let cell = (radius * 0.45).clamp(3.0, 9.0);
+                    let r1 = Rect::from_center_size(pos + vec2(-cell * 0.5, -cell * 0.5), Vec2::splat(cell * 0.85));
+                    let r2 = Rect::from_center_size(pos + vec2(cell * 0.5, cell * 0.5), Vec2::splat(cell * 0.85));
+                    painter.rect_filled(r1, 1.0, tile);
+                    painter.rect_filled(r2, 1.0, tile);
+                    prev = Some(pos);
+                }
+            }
+        }
+    }
+}
+
+/// Fades what the crop leaves out while painting or blurring, without drawing
+/// crop drag handles.
+fn shade_outside_only(ui: &egui::Ui, palette: theme::Palette, picture: Rect, crop: Rect) {
+    let shade = palette.window.gamma_multiply(0.55);
+    for outside in [
+        Rect::from_min_max(picture.min, pos2(picture.max.x, crop.min.y)),
+        Rect::from_min_max(pos2(picture.min.x, crop.max.y), picture.max),
+        Rect::from_min_max(
+            pos2(picture.min.x, crop.min.y),
+            pos2(crop.min.x, crop.max.y),
+        ),
+        Rect::from_min_max(
+            pos2(crop.max.x, crop.min.y),
+            pos2(picture.max.x, crop.max.y),
+        ),
+    ] {
+        if outside.is_positive() {
+            ui.painter().rect_filled(outside, 0.0, shade);
+        }
+    }
+    ui.painter().rect_stroke(
+        crop,
+        0.0,
+        Stroke::new(1.0, palette.accent.gamma_multiply(0.65)),
+        StrokeKind::Inside,
+    );
+}
+
+/// Clickable color swatch for the Paint tool.
+fn color_swatch(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    rgba: [u8; 4],
+    selected: bool,
+    label: &str,
+) -> egui::Response {
+    let size = Vec2::splat(24.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label)
+    });
+    if ui.is_rect_visible(rect) {
+        let color = Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]);
+        let r = if selected { 9.0 } else { 7.5 };
+        ui.painter().circle_filled(rect.center(), r, color);
+        let ring = if selected {
+            Stroke::new(2.0, palette.accent)
+        } else if response.hovered() {
+            Stroke::new(1.5, palette.text)
+        } else {
+            Stroke::new(1.0, palette.outline)
+        };
+        ui.painter().circle_stroke(rect.center(), r + 2.0, ring);
+    }
+    response
+        .on_hover_text(label)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Fades what the crop leaves out toward the window, and marks the crop's

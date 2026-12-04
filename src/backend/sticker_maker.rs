@@ -91,6 +91,8 @@ const ANIMATED_LIMIT: usize = 500 * 1024;
 const ANIMATED_PAYLOAD_BUDGET: usize = 485 * 1024;
 /// Maximum animated sticker duration in milliseconds.
 const MAX_ANIMATED_MS: u64 = 6_000;
+/// Maximum companion audio duration in seconds for an audio sticker (1 minute).
+pub const MAX_STICKER_AUDIO_SECS: f32 = 60.0;
 
 /// A picture's size and whether it has any transparent pixel.
 pub fn inspect(bytes: &[u8]) -> Result<(u32, u32, bool), String> {
@@ -308,6 +310,7 @@ pub fn make_media(
     transparent: bool,
     trim_start: f32,
     trim_duration: f32,
+    audio_duration: f32,
     include_audio: bool,
     pack_name: &str,
     emojis: &[String],
@@ -337,7 +340,7 @@ pub fn make_media(
         StickerSourceKind::Video => {
             let (webp_res, audio_res) = std::thread::scope(|scope| {
                 let audio_handle = include_audio.then(|| {
-                    scope.spawn(|| extract_video_audio(source, trim_start, trim_duration))
+                    scope.spawn(|| extract_video_audio(source, trim_start, audio_duration))
                 });
                 let webp_res = make_video_sticker(source, crop, trim_start, trim_duration);
                 let audio_res = match audio_handle {
@@ -382,15 +385,17 @@ fn hybrid_seek_args(start: f32) -> (String, String) {
 }
 
 /// Extracts and trims a video's audio track as WhatsApp-compatible OGG/Opus bytes,
-/// using the exact same hybrid seek offsets as video encoding for tight A/V sync.
+/// supporting up to 60 seconds (1 minute) of audio for audio stickers while keeping
+/// the same hybrid seek offsets as video encoding for tight A/V sync.
 fn extract_video_audio(
     source: &Path,
     trim_start: f32,
-    trim_duration: f32,
+    audio_duration: f32,
 ) -> Result<Vec<u8>, String> {
     crate::ffmpeg::ensure_available()?;
     let (fast, fine) = hybrid_seek_args(trim_start);
-    let duration = trim_duration.clamp(0.5, 6.0);
+    let duration = audio_duration.clamp(0.5, MAX_STICKER_AUDIO_SECS);
+    let bitrate = if duration > 15.0 { "48k" } else { "64k" };
     let output = crate::ffmpeg::command()
         .args(["-v", "error", "-ss", &fast, "-i"])
         .arg(source)
@@ -407,7 +412,7 @@ fn extract_video_audio(
             "-c:a",
             "libopus",
             "-b:a",
-            "64k",
+            bitrate,
             "-ac",
             "1",
             "-ar",
@@ -474,6 +479,7 @@ pub fn make_video_preview(
     crop: StickerCrop,
     trim_start: f32,
     trim_duration: f32,
+    audio_duration: f32,
     include_audio: bool,
     cache_dir: &Path,
 ) -> Result<(PathBuf, Option<PathBuf>), String> {
@@ -497,6 +503,7 @@ pub fn make_video_preview(
         h.update(crop.side.to_le_bytes());
         h.update(trim_start.to_bits().to_le_bytes());
         h.update(trim_duration.to_bits().to_le_bytes());
+        h.update(audio_duration.to_bits().to_le_bytes());
         h.update([u8::from(include_audio)]);
         let digest = h.finalize();
         digest[..8]
@@ -509,7 +516,7 @@ pub fn make_video_preview(
     let (webp_res, audio_res) = std::thread::scope(|scope| {
         let audio_handle = include_audio.then(|| {
             scope.spawn(|| -> Result<PathBuf, String> {
-                let audio = extract_video_audio(source, trim_start, trim_duration)?;
+                let audio = extract_video_audio(source, trim_start, audio_duration)?;
                 let path = cache_dir.join(format!("live-preview-{key}.audio.ogg"));
                 let tmp = cache_dir.join(format!("live-preview-{key}.audio.ogg.tmp"));
                 std::fs::write(&tmp, &audio).map_err(|error| error.to_string())?;
@@ -1121,6 +1128,7 @@ mod tests {
             true,
             0.0,
             5.0,
+            5.0,
             false,
             "My Custom Pack",
             &["🔥".to_owned()],
@@ -1176,6 +1184,7 @@ mod tests {
             StickerCrop::centered(160, 120),
             false,
             0.0,
+            1.2,
             1.2,
             false,
             "",
@@ -1236,6 +1245,7 @@ mod tests {
             false,
             0.0,
             1.5,
+            1.5,
             true,
             "Audio Pack",
             &[],
@@ -1258,6 +1268,7 @@ mod tests {
             false,
             0.0,
             1.5,
+            1.5,
             false,
             "",
             &[],
@@ -1276,6 +1287,7 @@ mod tests {
             &mp4_path,
             StickerCrop::centered(160, 120),
             0.3,
+            1.2,
             1.2,
             true,
             dir.path(),

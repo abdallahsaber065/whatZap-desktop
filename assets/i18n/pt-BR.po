@@ -5956,3 +5956,78 @@ msgstr "1 minuto"
 
 msgid "{n} minutes"
 msgstr "{n} minutos"
+
+msgid "Volume: {pct}%"
+msgstr "Volume: {pct}%"
+
+msgid "Who can see this status:"
+msgstr "Quem pode ver este status:"
+
+msgid "Except…"
+msgstr "Exceto…"
+
+msgid "Only with…"
+msgstr "Somente com…"
+
+msgid "Excluded contacts: {count}"
+msgstr "Contatos excluídos: {count}"
+
+msgid "Selected contacts: {count}"
+msgstr "Contatos selecionados: {count}"
+
+msgid "Filter contacts…"
+msgstr "Filtrar contatos…"
+
+msgid "No contacts found"
+msgstr "Nenhum contato encontrado"
+
+msgid "Select at least one contact who can see this status."
+msgstr "Selecione pelo menos um contato que possa ver este status."
+
+msgid "Type something before posting a status"
+msgstr "Digite algo antes de publicar um status"
+
+msgid "Community"
+msgstr "Comunidade"
+
+msgid "Community group"
+msgstr "Grupo de comunidade"
+
+msgid "Community: {name}"
+msgstr "Comunidade: {name}"
+
+msgid "Groups in {name}"
+msgstr "Grupos em {name}"
+
+msgid "Groups in this community"
+msgstr "Grupos nesta comunidade"
+
+msgid "Video loop ({s}s)"
+msgstr "Loop do vídeo ({s}s)"
+
+msgid "Audio duration ({s}s · up to 60s)"
+msgstr "Duração do áudio ({s}s · até 60s)"
+
+msgid "Paint"
+msgstr "Pintar"
+
+msgid "Blur"
+msgstr "Desfocar"
+
+msgid "Undo"
+msgstr "Desfazer"
+
+msgid "Brush size"
+msgstr "Tamanho do pincel"
+
+msgid "Blur size"
+msgstr "Tamanho do desfoque"
+
+msgid "Cyan"
+msgstr "Ciano"
+
+msgid "White"
+msgstr "Branco"
+
+msgid "Black"
+msgstr "Preto"

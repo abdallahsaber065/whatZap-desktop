@@ -290,6 +290,9 @@ struct Shown {
     /// The disappearing-message timer line, when the timer is known.
     timer: Option<String>,
     timer_seconds: Option<u32>,
+    is_community: bool,
+    community_parent: Option<String>,
+    community_name: Option<String>,
 }
 
 impl Shown {
@@ -330,6 +333,9 @@ impl Shown {
                 .filter(|text| chat.is_group() && !text.trim().is_empty()),
             timer: crate::util::disappearing_line(app.locale, chat.ephemeral_expiration),
             timer_seconds: chat.ephemeral_expiration,
+            is_community: chat.is_community,
+            community_parent: chat.community_parent.clone(),
+            community_name: chat.community_name.clone(),
         }
     }
 }
@@ -667,6 +673,31 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
                 palette.secondary,
             );
         }
+        if shown.group
+            && (shown.is_community
+                || shown.community_name.is_some()
+                || shown.community_parent.is_some())
+        {
+            let comm_label = if let Some(comm) = shown.community_name.as_deref() {
+                crate::i18n::gettext(app.locale, "Community: {name}").replace("{name}", comm)
+            } else if shown.is_community {
+                crate::i18n::gettext(app.locale, "Community").into_owned()
+            } else {
+                crate::i18n::gettext(app.locale, "Community group").into_owned()
+            };
+            Frame::new()
+                .fill(palette.accent.gamma_multiply(0.14))
+                .stroke(Stroke::new(1.0, palette.accent.gamma_multiply(0.45)))
+                .corner_radius(CornerRadius::same(99))
+                .inner_margin(Margin::symmetric(10, 3))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        theme::icon(ui, Icon::Users, 13.0, palette.accent);
+                        theme::text(ui, comm_label, theme::semibold(12.0), palette.accent);
+                    });
+                });
+        }
         if let Some(presence) = app.presence.get(id) {
             let status = if presence.online {
                 crate::i18n::gettext(app.locale, "online").into_owned()
@@ -910,6 +941,39 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
             .data_mut(|data| data.insert_temp(permissions_row_id(), response.rect));
         if response.clicked() {
             app.actions.push(Action::ShowInfo(InfoView::Permissions));
+        }
+    }
+    // Sibling groups belonging to the same WhatsApp Community so subgroups
+    // like "Geral" always link back to their Community and peer groups.
+    let community_root = if shown.is_community {
+        Some(shown.id.as_str())
+    } else {
+        shown.community_parent.as_deref()
+    };
+    if let Some(root) = community_root {
+        let siblings: Vec<(String, String)> = app
+            .chats
+            .iter()
+            .filter(|c| {
+                c.id != shown.id
+                    && (c.id == root || c.community_parent.as_deref() == Some(root))
+            })
+            .map(|c| (c.id.clone(), app.chat_title(c)))
+            .collect();
+        if !siblings.is_empty() {
+            ui.add_space(8.0);
+            let heading = match shown.community_name.as_deref() {
+                Some(name) => crate::i18n::gettext(app.locale, "Groups in {name}")
+                    .replace("{name}", name),
+                None => crate::i18n::gettext(app.locale, "Groups in this community").into_owned(),
+            };
+            theme::text(ui, heading, theme::medium(12.5), palette.secondary);
+            ui.add_space(4.0);
+            for (gid, gname) in siblings {
+                if widgets::menu_item(ui, &palette, Some(Icon::Users), &gname) {
+                    app.actions.extend([Action::OpenChat(gid), Action::CloseInfo]);
+                }
+            }
         }
     }
     if shown.group && shown.members > 0 {

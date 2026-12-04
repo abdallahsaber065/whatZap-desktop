@@ -31,14 +31,29 @@ pub fn is_everyone(mention: &MentionRef) -> bool {
     mention.id == ALL_ID
 }
 
+/// Extracts the bare user identifier from a JID, stripping any `@domain` and
+/// `:device` suffix (e.g. `5511999:12@s.whatsapp.net` -> `5511999`).
+pub fn base_user(id: &str) -> &str {
+    let local = id.split('@').next().unwrap_or(id);
+    local.split(':').next().unwrap_or(local)
+}
+
+/// Whether `id` (which may carry a `:device` suffix) matches any id in `ours`.
+pub fn same_user(id: &str, ours: &[&str]) -> bool {
+    let candidate = base_user(id);
+    if candidate.is_empty() {
+        return false;
+    }
+    ours.iter()
+        .any(|our| *our == id || (!our.is_empty() && base_user(our) == candidate))
+}
+
 /// Whether a stored mention names us, under any id we go by (`ours`: the
 /// phone number and the privacy id), or everyone.
 pub fn names_us(mention: &MentionRef, ours: &[&str]) -> bool {
     is_everyone(mention)
-        || ours.contains(&mention.id.as_str())
-        || ours
-            .iter()
-            .any(|id| id.split('@').next() == Some(mention.user.as_str()))
+        || same_user(&mention.id, ours)
+        || same_user(&mention.user, ours)
 }
 
 /// Appends the everyone mention once.

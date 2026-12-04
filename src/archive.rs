@@ -248,7 +248,7 @@ const CHAT_COLUMNS: &str =
                     c.notification_sound, c.marked_unread,
                     (SELECT f.position FROM favorites f WHERE f.chat = c.id), c.left,
                     c.info_locked, c.group_admin, c.group_description, c.voice_speed,
-                    c.group_settings";
+                    c.group_settings, c.is_community, c.is_community_announce, c.community_parent";
 
 /// Adds columns introduced after the initial schema when missing.
 const MIGRATIONS: &[(&str, &str, &str)] = &[
@@ -299,6 +299,10 @@ const MIGRATIONS: &[(&str, &str, &str)] = &[
     ("contacts", "first_name", "TEXT"),
     // The broadcast list a received message came through, for its receipts.
     ("messages", "broadcast_list", "TEXT"),
+    // WhatsApp Community hierarchy metadata.
+    ("chats", "is_community", "INTEGER NOT NULL DEFAULT 0"),
+    ("chats", "is_community_announce", "INTEGER NOT NULL DEFAULT 0"),
+    ("chats", "community_parent", "TEXT"),
 ];
 
 /// One copy of a message that a merge meets twice, as stored.
@@ -408,6 +412,10 @@ fn chat_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Chat> {
         group_settings: row
             .get::<_, Option<String>>(27)?
             .and_then(|settings| serde_json::from_str(&settings).ok()),
+        is_community: row.get(28)?,
+        is_community_announce: row.get(29)?,
+        community_parent: row.get::<_, Option<String>>(30)?.filter(|s| !s.is_empty()),
+        community_name: None,
     })
 }
 
@@ -2753,30 +2761,42 @@ impl Archive {
     }
 
     /// The oldest of a chat's `unread` newest incoming messages that mentions
-    /// us (under any id in `ours`) or everyone.
+    /// us (under any id in `ours`), mentions everyone, or replies to one of
+    /// our messages.
     pub fn unread_mention(&self, chat: &str, unread: u32, ours: &[&str]) -> Result<Option<String>> {
         if unread == 0 {
             return Ok(None);
         }
         let mut statement = self.connection.prepare(
-            "SELECT id, mentions FROM messages WHERE chat = ?1 AND from_me = 0
+            "SELECT id, mentions, quoted FROM messages WHERE chat = ?1 AND from_me = 0
              AND id NOT LIKE 'zapfast-timer-%'
+             AND COALESCE(json_extract(content, '$.kind'), '') NOT IN ('system', 'call', 'revoked')
              ORDER BY timestamp DESC, COALESCE(history_order, 9223372036854775807) DESC,
                       rowid DESC
              LIMIT ?2",
         )?;
         let rows = statement.query_map(params![chat, unread], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
         })?;
         let mut oldest = None;
         for row in rows {
-            let (id, mentions) = row?;
+            let (id, mentions, quoted) = row?;
             let mentions: Vec<crate::model::MentionRef> =
                 serde_json::from_str(&mentions).unwrap_or_default();
-            if mentions
+            let mentioned_us = mentions
                 .iter()
-                .any(|mention| crate::mentions::names_us(mention, ours))
-            {
+                .any(|mention| crate::mentions::names_us(mention, ours));
+            let replied_to_us = !mentioned_us
+                && !ours.is_empty()
+                && quoted
+                    .as_deref()
+                    .and_then(|raw| serde_json::from_str::<crate::model::Quoted>(raw).ok())
+                    .is_some_and(|q| crate::mentions::same_user(&q.sender, ours));
+            if mentioned_us || replied_to_us {
                 oldest = Some(id);
             }
         }
@@ -3216,6 +3236,50 @@ impl Archive {
         self.connection
             .execute("DELETE FROM meta WHERE key = ?1", params![key])?;
         Ok(())
+    }
+
+    /// Stores WhatsApp Community parent/subgroup hierarchy metadata for a group.
+    pub fn set_group_community(
+        &self,
+        id: &str,
+        is_community: bool,
+        is_community_announce: bool,
+        community_parent: Option<&str>,
+    ) -> Result<()> {
+        self.connection.execute(
+            "UPDATE chats SET is_community = ?2, is_community_announce = ?3, community_parent = ?4 WHERE id = ?1",
+            params![id, is_community, is_community_announce, community_parent],
+        )?;
+        Ok(())
+    }
+
+    /// Returns chat ids of subgroups that list `parent` as their parent Community.
+    pub fn community_children(&self, parent: &str) -> Result<Vec<String>> {
+        let mut stmt = self
+            .connection
+            .prepare("SELECT id FROM chats WHERE community_parent = ?1")?;
+        let rows = stmt.query_map(params![parent], |row| row.get(0))?;
+        rows.collect()
+    }
+
+    /// Marks stale outgoing `Pending` (clock) messages older than `cutoff_ts`
+    /// as `Failed` so interrupted sends never stay stuck on the clock icon.
+    pub fn fail_stale_pending(&self, cutoff_ts: i64) -> Result<Vec<(String, String)>> {
+        let mut statement = self.connection.prepare(
+            "SELECT chat, id FROM messages
+             WHERE from_me = 1 AND status = 1 AND timestamp <= ?1",
+        )?;
+        let rows: Vec<(String, String)> = statement
+            .query_map(params![cutoff_ts], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<_>>>()?;
+        if !rows.is_empty() {
+            self.connection.execute(
+                "UPDATE messages SET status = 6
+                 WHERE from_me = 1 AND status = 1 AND timestamp <= ?1",
+                params![cutoff_ts],
+            )?;
+        }
+        Ok(rows)
     }
 
     /// Computes local delivery and shared-group activity signals for detecting
@@ -7605,5 +7669,70 @@ mod media_path_tests {
         assert_eq!(files[0].file_name, "newer.pdf");
         assert_eq!(files[0].pages, Some(3));
         assert_eq!(files[1].file_name, "older.pdf");
+    }
+
+    #[test]
+    fn fail_stale_pending_marks_only_old_clock_messages_as_failed() {
+        let archive = Archive::in_memory().expect("opens");
+        let chat = "5511999999999@s.whatsapp.net";
+        archive.ensure_chat(chat, "Test").expect("chat");
+        let now = 1_750_000_000i64;
+
+        let mut old_pending = super::tests::message(chat, "p-old", now - 200, true);
+        old_pending.status = Delivery::Pending;
+        archive.insert_message(&old_pending, None).expect("old");
+
+        let mut recent_pending = super::tests::message(chat, "p-new", now - 10, true);
+        recent_pending.status = Delivery::Pending;
+        archive.insert_message(&recent_pending, None).expect("new");
+
+        let mut old_sent = super::tests::message(chat, "s-old", now - 200, true);
+        old_sent.status = Delivery::Sent;
+        archive.insert_message(&old_sent, None).expect("sent");
+
+        let failed = archive.fail_stale_pending(now - 90).expect("sweep");
+        assert_eq!(failed, vec![(chat.to_owned(), "p-old".to_owned())]);
+
+        let loaded = archive.messages(chat, None, 10).expect("load");
+        let status_of = |id: &str| loaded.iter().find(|m| m.id == id).unwrap().status;
+        assert_eq!(status_of("p-old"), Delivery::Failed);
+        assert_eq!(status_of("p-new"), Delivery::Pending);
+        assert_eq!(status_of("s-old"), Delivery::Sent);
+    }
+
+    #[test]
+    fn unread_mention_matches_device_suffixed_jid_and_quoted_reply() {
+        let archive = Archive::in_memory().expect("opens");
+        let group = "12036300000@g.us";
+        archive.ensure_chat(group, "Grupo").expect("group");
+
+        // 1. Direct mention with :device suffix
+        let mut msg = super::tests::message(group, "m-dev", 1000, false);
+        msg.mentions = vec![crate::model::MentionRef {
+            user: "5511999999999:0".into(),
+            id: "5511999999999:0@s.whatsapp.net".into(),
+        }];
+        archive.insert_message(&msg, None).expect("insert");
+        let found = archive
+            .unread_mention(group, 1, &["5511999999999@s.whatsapp.net"])
+            .expect("query");
+        assert_eq!(found.as_deref(), Some("m-dev"));
+
+        // 2. Quoted reply to our message (even without explicit @mention)
+        let mut reply = super::tests::message(group, "m-quote", 2000, false);
+        reply.quoted = Some(crate::model::Quoted {
+            chat: None,
+            id: "orig".into(),
+            sender: "5511999999999:4@s.whatsapp.net".into(),
+            sender_name: None,
+            summary: "minha msg".into(),
+            labelled: None,
+            mentions: Vec::new(),
+        });
+        archive.insert_message(&reply, None).expect("insert reply");
+        let found = archive
+            .unread_mention(group, 1, &["5511999999999@s.whatsapp.net"])
+            .expect("query reply");
+        assert_eq!(found.as_deref(), Some("m-quote"));
     }
 }

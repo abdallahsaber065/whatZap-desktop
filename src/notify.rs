@@ -629,6 +629,47 @@ fn notification_app_id() -> &'static str {
     }
 }
 
+/// Maximum time a delivered notification thread waits for a desktop click
+/// before releasing observation (the banner stays in the OS Notification Center,
+/// while freeing the worker thread and fastframe-notifications semaphore slot
+/// — critical on Windows where `ToastDismissalReason::TimedOut` never emits
+/// `Event::Dismissed`).
+const CLICK_WAIT_LIMIT: Duration = Duration::from_secs(10 * 60);
+
+fn build_notification_client() -> Result<fastframe_notifications::Client, fastframe_notifications::Error> {
+    fastframe_notifications::Client::new(
+        fastframe_notifications::App::new(notification_app_id(), "ZapFast")
+            .desktop_entry("zapfast")
+            .icon("zapfast")
+            // ZapFast's green, the theme's accent, behind the logo on
+            // Windows toasts, so Windows 11's dark theme leaves it as drawn.
+            .logo(
+                include_bytes!("../packaging/macos/icon-1024.png"),
+                [0x00, 0xa8, 0x84],
+            ),
+    )
+}
+
+fn notification_client_slot() -> &'static Mutex<Option<fastframe_notifications::Client>> {
+    static CLIENT: std::sync::OnceLock<Mutex<Option<fastframe_notifications::Client>>> =
+        std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| Mutex::new(None))
+}
+
+fn get_or_init_client(force_recreate: bool) -> Result<fastframe_notifications::Client, fastframe_notifications::Error> {
+    let mut guard = notification_client_slot()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    if !force_recreate
+        && let Some(client) = guard.as_ref()
+    {
+        return Ok(client.clone());
+    }
+    let client = build_notification_client()?;
+    *guard = Some(client.clone());
+    Ok(client)
+}
+
 /// Fastframe owns the platform adapters and one bounded native worker. This
 /// thread only keeps ZapFast's account-scoped cancellation and click routing.
 #[expect(clippy::too_many_arguments)]
@@ -643,30 +684,9 @@ fn deliver(
     mut cancelled: tokio::sync::oneshot::Receiver<Stop>,
     failed: impl FnOnce(),
 ) {
-    use fastframe_notifications::{App, Client, Event, Notification};
-    static CLIENT: std::sync::OnceLock<Result<Client, fastframe_notifications::Error>> =
-        std::sync::OnceLock::new();
+    use fastframe_notifications::{Error, Event, Notification};
     let Some(may_wait) = before_showing(&mut cancelled) else {
         return;
-    };
-    let client = match CLIENT.get_or_init(|| {
-        Client::new(
-            App::new(notification_app_id(), "ZapFast")
-                .desktop_entry("zapfast")
-                .icon("zapfast")
-                // ZapFast's green, the theme's accent, behind the logo on
-                // Windows toasts, so Windows 11's dark theme leaves it as drawn.
-                .logo(
-                    include_bytes!("../packaging/macos/icon-1024.png"),
-                    [0x00, 0xa8, 0x84],
-                ),
-        )
-    }) {
-        Ok(client) => client,
-        Err(_) => {
-            failed();
-            return;
-        }
     };
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -679,30 +699,90 @@ fn deliver(
         }
     };
     runtime.block_on(async {
-        // Retain the existing permission request on first notification. The
-        // framework rechecks OS settings without caching a permission denial.
+        let mut client = match get_or_init_client(false) {
+            Ok(client) => client,
+            Err(error) => {
+                log::warn!("native notification client unavailable: {error}");
+                failed();
+                return;
+            }
+        };
+        // Retain the existing permission request on first notification. If the
+        // worker stopped or filled its slots (e.g. after sleep/wake or Action
+        // Center backlog), recreate the client once and retry.
         if let Err(error) = client.request_permission().await {
-            log::debug!("native notification permission unavailable: {error}");
-            failed();
-            return;
+            let recoverable = matches!(error, Error::Busy | Error::Stopped | Error::Delivery);
+            if recoverable
+                && let Ok(fresh) = get_or_init_client(true)
+                && fresh.request_permission().await.is_ok()
+            {
+                client = fresh;
+            } else {
+                log::warn!("native notification permission unavailable: {error}");
+                failed();
+                return;
+            }
         }
         // Reading the chat during a permission prompt must suppress delivery.
         let may_wait = if may_wait {
-            let Some(wait) = before_showing(&mut cancelled) else { return; };
+            let Some(wait) = before_showing(&mut cancelled) else {
+                return;
+            };
             wait
-        } else { false };
-        let mut notification = Notification::new(title).body(body).category("im.received").sound(native_sound(sound)).action("default", "Open");
-        if let Some(picture) = picture { notification = notification.image(picture); }
-        let (events, mut responses) = tokio::sync::mpsc::unbounded_channel();
-        let handle = match client.show_with(notification, move |event| { let _ = events.send(event); }) {
-            Ok(handle) => handle,
-            Err(error) => { log::debug!("native notification unavailable: {error}"); failed(); return; }
+        } else {
+            false
         };
+        let build_notification = || {
+            let mut n = Notification::new(title)
+                .body(body)
+                .category("im.received")
+                .sound(native_sound(sound))
+                .action("default", "Open");
+            if let Some(picture) = picture {
+                n = n.image(picture);
+            }
+            n
+        };
+        let (events, mut responses) = tokio::sync::mpsc::unbounded_channel();
+        let events_retry = events.clone();
+        let handle = match client.show_with(build_notification(), move |event| {
+            let _ = events.send(event);
+        }) {
+            Ok(handle) => handle,
+            Err(error)
+                if matches!(error, Error::Busy | Error::Stopped | Error::Delivery) =>
+            {
+                match get_or_init_client(true).and_then(|fresh| {
+                    fresh.show_with(build_notification(), move |event| {
+                        let _ = events_retry.send(event);
+                    })
+                }) {
+                    Ok(handle) => handle,
+                    Err(retry_err) => {
+                        log::warn!("native notification unavailable after retry: {retry_err}");
+                        failed();
+                        return;
+                    }
+                }
+            }
+            Err(error) => {
+                log::warn!("native notification unavailable: {error}");
+                failed();
+                return;
+            }
+        };
+        let wait_deadline = tokio::time::sleep(CLICK_WAIT_LIMIT);
+        tokio::pin!(wait_deadline);
         loop {
             tokio::select! {
                 biased;
                 stop = &mut cancelled, if may_wait => {
                     if stop != Ok(Stop::Release) { handle.close(); }
+                    return;
+                }
+                () = &mut wait_deadline, if may_wait => {
+                    // Release handle & semaphore slot without withdrawing the
+                    // banner from the OS Notification Center.
                     return;
                 }
                 response = responses.recv() => match response {
@@ -713,7 +793,16 @@ fn deliver(
                         wake();
                         return;
                     }
-                    Some(Event::Failed(error)) => { log::debug!("native notification unavailable: {error}"); failed(); return; }
+                    Some(Event::Failed(error)) => {
+                        log::warn!("native notification delivery failed: {error}");
+                        if matches!(error, Error::Busy | Error::Stopped | Error::Delivery) {
+                            if let Ok(mut guard) = notification_client_slot().lock() {
+                                *guard = None;
+                            }
+                        }
+                        failed();
+                        return;
+                    }
                     _ => return,
                 }
             }

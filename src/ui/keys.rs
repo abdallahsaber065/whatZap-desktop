@@ -952,6 +952,7 @@ fn editor_keys(app: &mut App, ctx: &egui::Context) {
             })
     });
     let mut actions = Vec::new();
+    let mut undo_stroke = false;
     ctx.input_mut(|input| {
         if input.consume_key(Modifiers::NONE, Key::Escape) {
             actions.push(Action::CancelPictureEdit);
@@ -959,7 +960,13 @@ fn editor_keys(app: &mut App, ctx: &egui::Context) {
         if !on_button && input.consume_key(Modifiers::NONE, Key::Enter) {
             actions.push(Action::ApplyPictureEdit);
         }
+        if input.consume_key(Modifiers::COMMAND, Key::Z) {
+            undo_stroke = true;
+        }
     });
+    if undo_stroke && let Some(edit) = app.picture_edit.as_mut() {
+        edit.strokes.pop();
+    }
     app.actions.extend(actions);
 }
 

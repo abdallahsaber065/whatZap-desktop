@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
-use crate::model::{PictureCrop, PictureSource};
+use crate::model::{PictureCrop, PictureSource, PictureStroke, PictureStrokeKind};
 
 /// Quality of an opaque picture written back. The send path passes a JPEG
 /// through untouched, so this is the only lossy step for one.
@@ -57,14 +57,26 @@ pub fn inspect(bytes: &[u8]) -> Result<(u32, u32), String> {
 
 /// The picture turned by whole quarter turns clockwise, then cropped. The
 /// crop is measured in the turned picture, which is what the editor showed.
+#[allow(dead_code)]
 pub fn edit(bytes: &[u8], crop: PictureCrop, turns: u8) -> Result<Edited, String> {
+    edit_with_strokes(bytes, crop, turns, &[])
+}
+
+/// Turns, applies paint/blur strokes in rotated-image coordinates, then crops.
+pub fn edit_with_strokes(
+    bytes: &[u8],
+    crop: PictureCrop,
+    turns: u8,
+    strokes: &[PictureStroke],
+) -> Result<Edited, String> {
     let picture = image::load_from_memory(bytes)
         .map_err(|error| format!("This picture could not be read: {error}"))?
         .to_rgba8();
-    turned_and_cropped(picture, crop, turns)
+    turned_and_cropped(picture, crop, turns, strokes)
 }
 
 /// The same for a pasted picture, which has no file to read back.
+#[allow(dead_code)]
 pub fn edit_pasted(
     rgba: &[u8],
     width: u32,
@@ -72,27 +84,41 @@ pub fn edit_pasted(
     crop: PictureCrop,
     turns: u8,
 ) -> Result<Edited, String> {
-    let picture = image::RgbaImage::from_raw(width.max(1), height.max(1), rgba.to_vec())
-        .ok_or_else(|| "This picture could not be read".to_owned())?;
-    turned_and_cropped(picture, crop, turns)
+    edit_pasted_with_strokes(rgba, width, height, crop, turns, &[])
 }
 
-/// Turns and crops a staged picture, writes the result in `dir` beside the
-/// other media, and answers with the file it wrote. The name comes from the
-/// picture's own bytes, so the same crop of the same picture is written once.
+/// Turns, applies paint/blur strokes, and crops a pasted RGBA picture.
+pub fn edit_pasted_with_strokes(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    crop: PictureCrop,
+    turns: u8,
+    strokes: &[PictureStroke],
+) -> Result<Edited, String> {
+    let picture = image::RgbaImage::from_raw(width.max(1), height.max(1), rgba.to_vec())
+        .ok_or_else(|| "This picture could not be read".to_owned())?;
+    turned_and_cropped(picture, crop, turns, strokes)
+}
+
+/// Turns, paints/blurs, and crops a staged picture, writing the result in `dir`
+/// beside the other media, and answers with the file it wrote.
 pub fn write(
     source: &PictureSource,
     width: u32,
     height: u32,
     crop: PictureCrop,
     turns: u8,
+    strokes: &[PictureStroke],
     dir: &Path,
 ) -> Result<PathBuf, String> {
     let picture = match source {
         PictureSource::File(path) => std::fs::read(path)
             .map_err(|error| error.to_string())
-            .and_then(|bytes| edit(&bytes, crop, turns)),
-        PictureSource::Pasted(rgba) => edit_pasted(rgba, width, height, crop, turns),
+            .and_then(|bytes| edit_with_strokes(&bytes, crop, turns, strokes)),
+        PictureSource::Pasted(rgba) => {
+            edit_pasted_with_strokes(rgba, width, height, crop, turns, strokes)
+        }
     }?;
     std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
     let name = super::sticker_store::content_hash(&picture.bytes);
@@ -101,23 +127,146 @@ pub fn write(
     Ok(path)
 }
 
-/// Turns the picture, keeps the region, and writes it out.
+/// Turns the picture, applies paint and blur strokes, keeps the cropped region,
+/// and encodes it.
 fn turned_and_cropped(
     picture: image::RgbaImage,
     crop: PictureCrop,
     turns: u8,
+    strokes: &[PictureStroke],
 ) -> Result<Edited, String> {
-    let picture = match turns % 4 {
+    let mut picture = match turns % 4 {
         1 => image::imageops::rotate90(&picture),
         2 => image::imageops::rotate180(&picture),
         3 => image::imageops::rotate270(&picture),
         _ => picture,
     };
+    if !strokes.is_empty() {
+        apply_strokes(&mut picture, strokes);
+    }
     let (width, height) = picture.dimensions();
     let crop = crop.clamped(width, height);
     let kept =
         image::imageops::crop_imm(&picture, crop.x, crop.y, crop.width, crop.height).to_image();
     encode(&kept)
+}
+
+/// Produces a strong, non-reversible blurred copy of `picture` by downscaling
+/// to a coarse mosaic, applying Gaussian blur, and smoothly upscaling back.
+fn build_blurred_copy(picture: &image::RgbaImage) -> image::RgbaImage {
+    let (w, h) = picture.dimensions();
+    let block = (w.max(h) / 48).clamp(8, 36);
+    let small_w = (w / block).max(1);
+    let small_h = (h / block).max(1);
+    let down = image::imageops::resize(
+        picture,
+        small_w,
+        small_h,
+        image::imageops::FilterType::Triangle,
+    );
+    let soft = image::imageops::blur(&down, 1.4);
+    image::imageops::resize(&soft, w, h, image::imageops::FilterType::Triangle)
+}
+
+/// Minimum squared distance from point `(px, py)` to segment `a..b`.
+fn dist_sq_to_segment(px: f32, py: f32, a: [f32; 2], b: [f32; 2]) -> f32 {
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    let len_sq = dx * dx + dy * dy;
+    if len_sq <= 1e-6 {
+        let ex = px - a[0];
+        let ey = py - a[1];
+        return ex * ex + ey * ey;
+    }
+    let t = (((px - a[0]) * dx + (py - a[1]) * dy) / len_sq).clamp(0.0, 1.0);
+    let cx = a[0] + t * dx;
+    let cy = a[1] + t * dy;
+    let ex = px - cx;
+    let ey = py - cy;
+    ex * ex + ey * ey
+}
+
+fn blend_pixel(dst: &mut image::Rgba<u8>, src: [u8; 4], coverage: f32) {
+    let a = (f32::from(src[3]) / 255.0) * coverage.clamp(0.0, 1.0);
+    if a <= 0.001 {
+        return;
+    }
+    let inv = 1.0 - a;
+    dst[0] = (f32::from(src[0]) * a + f32::from(dst[0]) * inv)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    dst[1] = (f32::from(src[1]) * a + f32::from(dst[1]) * inv)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    dst[2] = (f32::from(src[2]) * a + f32::from(dst[2]) * inv)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    dst[3] = (255.0 * (a + (f32::from(dst[3]) / 255.0) * inv))
+        .round()
+        .clamp(0.0, 255.0) as u8;
+}
+
+/// Renders all paint and blur strokes onto `picture` in order.
+fn apply_strokes(picture: &mut image::RgbaImage, strokes: &[PictureStroke]) {
+    let (w, h) = picture.dimensions();
+    if w == 0 || h == 0 {
+        return;
+    }
+    let blurred = strokes
+        .iter()
+        .any(|s| matches!(s.kind, PictureStrokeKind::Blur))
+        .then(|| build_blurred_copy(picture));
+
+    for stroke in strokes {
+        if stroke.points.is_empty() {
+            continue;
+        }
+        let radius = (stroke.width * 0.5).max(1.5);
+        let outer = radius + 1.0;
+        let outer_sq = outer * outer;
+
+        let mut paint_segment = |a: [f32; 2], b: [f32; 2]| {
+            let min_x = (a[0].min(b[0]) - outer).floor().max(0.0) as u32;
+            let max_x = (a[0].max(b[0]) + outer)
+                .ceil()
+                .min((w - 1) as f32) as u32;
+            let min_y = (a[1].min(b[1]) - outer).floor().max(0.0) as u32;
+            let max_y = (a[1].max(b[1]) + outer)
+                .ceil()
+                .min((h - 1) as f32) as u32;
+            for py in min_y..=max_y {
+                let fy = py as f32 + 0.5;
+                for px in min_x..=max_x {
+                    let fx = px as f32 + 0.5;
+                    let d2 = dist_sq_to_segment(fx, fy, a, b);
+                    if d2 <= outer_sq {
+                        let cov = (radius + 0.5 - d2.sqrt()).clamp(0.0, 1.0);
+                        match stroke.kind {
+                            PictureStrokeKind::Paint { color } => {
+                                let dst = picture.get_pixel_mut(px, py);
+                                blend_pixel(dst, color, cov);
+                            }
+                            PictureStrokeKind::Blur => {
+                                if let Some(blur_img) = &blurred {
+                                    let src = blur_img.get_pixel(px, py).0;
+                                    let dst = picture.get_pixel_mut(px, py);
+                                    blend_pixel(dst, src, cov);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+
+        if stroke.points.len() == 1 {
+            paint_segment(stroke.points[0], stroke.points[0]);
+        } else {
+            for pair in stroke.points.windows(2) {
+                paint_segment(pair[0], pair[1]);
+            }
+        }
+    }
 }
 
 /// Writes the picture as a PNG when any of it is see-through, so the crop
@@ -356,6 +505,7 @@ mod tests {
             600,
             crop,
             0,
+            &[],
             &dir,
         )
         .expect("writes the crop");
@@ -366,13 +516,29 @@ mod tests {
         assert_eq!(read(&written).dimensions(), (200, 120));
         // The same crop of the same picture lands on the same name, so a
         // second look at it writes nothing new.
-        let again =
-            write(&PictureSource::File(source), 800, 600, crop, 0, &dir).expect("writes it again");
+        let again = write(
+            &PictureSource::File(source),
+            800,
+            600,
+            crop,
+            0,
+            &[],
+            &dir,
+        )
+        .expect("writes it again");
         assert_eq!(again, written);
         // A pasted picture goes the same way, from the pixels it was given.
         let pasted = std::sync::Arc::new([0u8, 0, 255, 255].repeat(800 * 600));
-        let pasted = write(&PictureSource::Pasted(pasted), 800, 600, crop, 0, &dir)
-            .expect("writes the pasted crop");
+        let pasted = write(
+            &PictureSource::Pasted(pasted),
+            800,
+            600,
+            crop,
+            0,
+            &[],
+            &dir,
+        )
+        .expect("writes the pasted crop");
         assert_eq!(read(&pasted).dimensions(), (200, 120));
     }
 
@@ -390,9 +556,59 @@ mod tests {
             4,
             PictureCrop::full(4, 4),
             0,
+            &[],
             &dir,
         )
         .expect_err("refuses");
         assert!(!error.is_empty());
+    }
+
+    #[test]
+    fn paint_and_blur_strokes_modify_only_targeted_areas() {
+        // High-contrast vertical black/white stripes (128x128) with alpha=254 so
+        // encode() keeps lossless PNG for exact pixel verification.
+        let (w, h) = (128u32, 128u32);
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        for _y in 0..h {
+            for x in 0..w {
+                let v = if (x / 4) % 2 == 0 { 0u8 } else { 255u8 };
+                rgba.extend_from_slice(&[v, v, v, 254]);
+            }
+        }
+        let strokes = vec![
+            PictureStroke {
+                kind: PictureStrokeKind::Paint {
+                    color: [239, 68, 68, 255],
+                },
+                width: 20.0,
+                points: vec![[24.0, 24.0], [44.0, 24.0]],
+            },
+            PictureStroke {
+                kind: PictureStrokeKind::Blur,
+                width: 28.0,
+                points: vec![[80.0, 96.0], [112.0, 96.0]],
+            },
+        ];
+        let edited = edit_pasted_with_strokes(&rgba, w, h, PictureCrop::full(w, h), 0, &strokes)
+            .expect("applies paint and blur");
+        let out = image::load_from_memory(&edited.bytes)
+            .expect("decodes edited png")
+            .to_rgba8();
+
+        // Painted region turns red.
+        let painted = out.get_pixel(34, 24).0;
+        assert!(painted[0] > 220 && painted[1] < 90 && painted[2] < 90, "painted={painted:?}");
+
+        // Blurred region blends black (0) & white (255) stripes into mid-grey.
+        let blurred_px = out.get_pixel(96, 96).0;
+        assert!(
+            blurred_px[0] > 30 && blurred_px[0] < 225,
+            "blurred stripe pixel should be blended mid-tone, got {blurred_px:?}"
+        );
+
+        // Untouched corner keeps crisp black/white stripes.
+        let untouched_dark = out.get_pixel(1, 120).0;
+        let untouched_bright = out.get_pixel(5, 120).0;
+        assert!(untouched_dark[0] < 10 && untouched_bright[0] > 245);
     }
 }

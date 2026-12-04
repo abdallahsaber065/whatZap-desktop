@@ -60,6 +60,31 @@ pub struct ChatWallpaper {
     pub image: Option<PathBuf>,
 }
 
+/// WhatsApp Status entries expire 24 hours after publication.
+pub const STATUS_EXPIRY_SECS: i64 = 24 * 60 * 60;
+
+/// Who may view a Status published from ZapFast Plus.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StatusAudienceMode {
+    /// Follow whatever audience list WhatsApp on the phone currently uses.
+    #[default]
+    Default,
+    /// All known contacts.
+    Contacts,
+    /// All known contacts except the selected JIDs (`DenyList`).
+    Exclude,
+    /// Only the selected JIDs (`AllowList`).
+    OnlyShareWith,
+}
+
+/// Resolved audience choice passed to the backend when publishing a Status.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StatusAudienceSpec {
+    pub mode: StatusAudienceMode,
+    pub jids: Vec<ChatId>,
+}
+
 /// Media kind of a captured WhatsApp Status update (`status@broadcast`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1338,10 +1363,15 @@ pub struct GbRuntimeState {
     pub status_story_started: Option<std::time::Instant>,
     pub status_story_paused: bool,
     pub status_show_composer: bool,
+    pub status_audience_mode: StatusAudienceMode,
+    pub status_audience_selected: HashSet<ChatId>,
+    pub status_audience_search: String,
     pub status_video_started: Option<String>,
     pub status_video_failed: Option<String>,
     /// Last tick second for scheduled messages / reminders.
     pub last_tick_sec: i64,
+    /// Last Unix second when expired (>24h) statuses were pruned.
+    pub last_status_prune_sec: i64,
 }
 
 impl Default for GbRuntimeState {
@@ -1423,9 +1453,13 @@ impl Default for GbRuntimeState {
             status_story_started: None,
             status_story_paused: false,
             status_show_composer: false,
+            status_audience_mode: StatusAudienceMode::Default,
+            status_audience_selected: HashSet::new(),
+            status_audience_search: String::new(),
             status_video_started: None,
             status_video_failed: None,
             last_tick_sec: 0,
+            last_status_prune_sec: 0,
         }
     }
 }
@@ -1524,7 +1558,35 @@ impl GbRuntimeState {
         changed
     }
 
-    /// Loads saved status updates from `path` (decrypting `"ZFENC1:"` blobs or migrating legacy plaintext JSON).
+    /// Builds the audience specification chosen in the Status publisher.
+    pub fn status_audience(&self) -> StatusAudienceSpec {
+        let mut jids: Vec<ChatId> = self.status_audience_selected.iter().cloned().collect();
+        jids.sort();
+        StatusAudienceSpec {
+            mode: self.status_audience_mode,
+            jids,
+        }
+    }
+
+    /// Removes captured statuses older than 24 hours (`STATUS_EXPIRY_SECS`).
+    /// Returns `true` if at least one expired entry was removed.
+    pub fn prune_expired_statuses(&mut self, now: i64) -> bool {
+        let before = self.statuses.len();
+        self.statuses.retain(|entry| {
+            entry.timestamp <= 0 || now.saturating_sub(entry.timestamp) < STATUS_EXPIRY_SECS
+        });
+        let removed = self.statuses.len() != before;
+        if removed
+            && let Some(selected) = self.status_selected.as_deref()
+            && !self.statuses.iter().any(|entry| entry.id == selected)
+        {
+            self.status_selected = None;
+        }
+        removed
+    }
+
+    /// Loads saved status updates from `path` (decrypting `"ZFENC1:"` blobs or migrating legacy
+    /// plaintext JSON), discarding entries that already expired past 24 hours.
     pub fn load_statuses(&mut self, path: &Path) {
         if let Ok(raw) = std::fs::read_to_string(path) {
             let decoded = if crate::archive::is_encrypted_blob(&raw) {
@@ -1540,13 +1602,15 @@ impl GbRuntimeState {
             };
             if let Ok(list) = serde_json::from_str::<Vec<StatusEntry>>(&decoded) {
                 self.statuses = list;
+                self.prune_expired_statuses(crate::util::now());
             }
         }
     }
 
-    /// Serializes and encrypts captured status updates (capped to the 200 newest entries)
+    /// Serializes and encrypts active (<24h) captured status updates (capped to the 200 newest)
     /// so `App` can write them off the UI thread via `fastframe_file::Writer`.
     pub fn statuses_json(&mut self) -> Option<String> {
+        self.prune_expired_statuses(crate::util::now());
         if self.statuses.len() > 200 {
             self.statuses.truncate(200);
         }
@@ -1563,6 +1627,11 @@ impl GbRuntimeState {
     /// Inserts a newly captured status update or updates an existing entry's
     /// local media/caption metadata. Returns `true` only when `entry.id` is new.
     pub fn upsert_status(&mut self, entry: StatusEntry) -> bool {
+        let now = crate::util::now();
+        self.prune_expired_statuses(now);
+        if entry.timestamp > 0 && now.saturating_sub(entry.timestamp) >= STATUS_EXPIRY_SECS {
+            return false;
+        }
         if let Some(existing) = self.statuses.iter_mut().find(|s| s.id == entry.id) {
             if entry.media_path.is_some() {
                 existing.media_path = entry.media_path;
@@ -2494,5 +2563,41 @@ mod tests {
 
         settings.dnd_mode = true;
         assert!(!settings.worker_config().effective_always_online());
+    }
+
+    #[test]
+    fn prune_expired_statuses_drops_older_than_24_hours_and_keeps_fresh() {
+        let mut runtime = GbRuntimeState::default();
+        let now = 1_750_100_000i64;
+        let fresh = StatusEntry {
+            id: "s-fresh".into(),
+            sender: "alice@s.whatsapp.net".into(),
+            sender_name: Some("Alice".into()),
+            timestamp: now - 3600,
+            kind: StatusKind::Text,
+            text: Some("hi".into()),
+            media_path: None,
+            mime: None,
+            deleted_by_sender: false,
+            viewed: false,
+        };
+        let expired = StatusEntry {
+            id: "s-old".into(),
+            sender: "bob@s.whatsapp.net".into(),
+            sender_name: Some("Bob".into()),
+            timestamp: now - STATUS_EXPIRY_SECS - 10,
+            kind: StatusKind::Text,
+            text: Some("old".into()),
+            media_path: None,
+            mime: None,
+            deleted_by_sender: false,
+            viewed: false,
+        };
+        runtime.statuses.push(fresh);
+        runtime.statuses.push(expired);
+        assert!(runtime.prune_expired_statuses(now));
+        assert_eq!(runtime.statuses.len(), 1);
+        assert_eq!(runtime.statuses[0].id, "s-fresh");
+        assert!(!runtime.prune_expired_statuses(now));
     }
 }

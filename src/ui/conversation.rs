@@ -1191,6 +1191,29 @@ fn subtitle(app: &App, chat: &Chat) -> (String, Color32) {
     }
     if chat.is_group() {
         let names = app.participant_names(chat);
+        if let Some(comm) = chat.community_name.as_deref().filter(|s| !s.is_empty()) {
+            let prefix = crate::i18n::gettext(app.locale, "Community: {name}")
+                .replace("{name}", comm);
+            return (
+                if names.is_empty() {
+                    prefix
+                } else {
+                    format!("{prefix} · {names}")
+                },
+                palette.accent,
+            );
+        }
+        if chat.is_community {
+            let prefix = crate::i18n::gettext(app.locale, "Community").into_owned();
+            return (
+                if names.is_empty() {
+                    prefix
+                } else {
+                    format!("{prefix} · {names}")
+                },
+                palette.accent,
+            );
+        }
         return (
             if names.is_empty() {
                 crate::i18n::gettext(app.locale, "Group").into_owned()
@@ -12445,14 +12468,30 @@ pub(crate) fn video_controls(
             expand_video_action(message, path)
         });
     }
+    let show_volume_bar = controls.expanded || bar.width() >= 290.0;
+    let vol_width = if show_volume_bar { 56.0 } else { 0.0 };
+    let vol_rect = if show_volume_bar {
+        Some(Rect::from_center_size(
+            pos2(window.left() - 6.0 - vol_width / 2.0, bar.center().y),
+            vec2(vol_width, 20.0),
+        ))
+    } else {
+        None
+    };
+    let sound_right = vol_rect.map_or(window.left() - 2.0, |r| r.left() - 2.0);
     let sound = Rect::from_center_size(
-        pos2(window.left() - 15.0, bar.center().y),
+        pos2(sound_right - 13.0, bar.center().y),
         Vec2::splat(26.0),
     );
     let muted = controls.player.muted();
+    let effective_vol = controls.player.effective_volume();
     theme::paint_icon(
         ui,
-        if muted { Icon::VolumeX } else { Icon::Volume2 },
+        if muted || effective_vol <= 0.001 {
+            Icon::VolumeX
+        } else {
+            Icon::Volume2
+        },
         sound,
         16.0,
         Color32::WHITE,
@@ -12469,6 +12508,35 @@ pub(crate) fn video_controls(
         .clicked()
     {
         actions.push(Action::ToggleVideoSound);
+    }
+    if let Some(vrect) = vol_rect {
+        let vresp = ui
+            .interact(vrect, id.with("volume"), Sense::click_and_drag())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let pct = (effective_vol * 100.0).round() as u32;
+        let vresp = vresp.on_hover_text(
+            crate::i18n::gettext(controls.locale, "Volume: {pct}%")
+                .replace("{pct}", &pct.to_string()),
+        );
+        let mut shown_vol = effective_vol;
+        if (vresp.clicked() || vresp.dragged())
+            && let Some(pointer) = vresp.interact_pointer_pos()
+        {
+            let next = ((pointer.x - vrect.left()) / vrect.width()).clamp(0.0, 1.0);
+            shown_vol = next;
+            actions.push(Action::SetVideoVolume(next));
+        }
+        let vline = Rect::from_center_size(vrect.center(), vec2(vrect.width(), 3.0));
+        ui.painter()
+            .rect_filled(vline, 1.5, Color32::from_white_alpha(85));
+        let knob_x = vline.left() + shown_vol * vline.width();
+        ui.painter().rect_filled(
+            Rect::from_min_max(vline.min, pos2(knob_x, vline.bottom())),
+            1.5,
+            controls.accent,
+        );
+        ui.painter()
+            .circle_filled(pos2(knob_x, vline.center().y), 4.5, Color32::WHITE);
     }
     // The playback speed, cycled by a click as the voice message chip is.
     let speed_label = crate::audio::speed_label(controls.player.speed());

@@ -321,6 +321,14 @@ pub struct Chat {
     pub unread_mention: Option<String>,
     /// This chat's own voice message speed; `None` follows Settings.
     pub voice_speed: Option<f32>,
+    /// True if this group is a WhatsApp Community parent container (`<parent>`).
+    pub is_community: bool,
+    /// True if this subgroup is a Community's default Announcements channel.
+    pub is_community_announce: bool,
+    /// Parent Community JID when this group is a subgroup of a Community (`<linked_parent>`).
+    pub community_parent: Option<ChatId>,
+    /// Resolved human-readable name of the parent Community (hydrated by `polish_chat`).
+    pub community_name: Option<String>,
 }
 
 /// A group's permissions and admins, as its metadata says. Kept in the
@@ -416,6 +424,10 @@ impl Chat {
             notification_sound: None,
             unread_mention: None,
             voice_speed: None,
+            is_community: false,
+            is_community_announce: false,
+            community_parent: None,
+            community_name: None,
         }
     }
 
@@ -2565,7 +2577,53 @@ pub enum PictureSource {
     Pasted(Arc<Vec<u8>>),
 }
 
-/// A staged picture on its way to being cropped and sent.
+/// Active tool in the full-window picture editor before sending an attachment.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PictureEditTool {
+    #[default]
+    Crop,
+    Paint,
+    Blur,
+}
+
+/// Visual operation of one freehand brush stroke in the picture editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PictureStrokeKind {
+    Paint { color: [u8; 4] },
+    Blur,
+}
+
+/// One freehand paint or blur stroke recorded in rotated-picture pixel space.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PictureStroke {
+    pub kind: PictureStrokeKind,
+    /// Brush diameter in rotated-picture pixels.
+    pub width: f32,
+    /// Polyline points `[x, y]` in rotated-picture pixels.
+    pub points: Vec<[f32; 2]>,
+}
+
+impl PictureStroke {
+    fn turned_clockwise(&self, old_height: u32) -> Self {
+        let h = old_height as f32;
+        Self {
+            kind: self.kind,
+            width: self.width,
+            points: self.points.iter().map(|&[x, y]| [h - y, x]).collect(),
+        }
+    }
+
+    fn turned_counter_clockwise(&self, old_width: u32) -> Self {
+        let w = old_width as f32;
+        Self {
+            kind: self.kind,
+            width: self.width,
+            points: self.points.iter().map(|&[x, y]| [y, w - x]).collect(),
+        }
+    }
+}
+
+/// A staged picture on its way to being cropped, drawn on, blurred and sent.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PictureEdit {
     /// The staged attachment it replaces, named rather than numbered, so that
@@ -2578,9 +2636,22 @@ pub struct PictureEdit {
     pub crop: PictureCrop,
     /// Quarter turns clockwise already applied to the source.
     pub turns: u8,
+    /// Active editing tool (`Crop`, `Paint`, or `Blur`).
+    pub tool: PictureEditTool,
+    /// Current RGBA color for the Paint brush.
+    pub brush_color: [u8; 4],
+    /// Brush diameter as a fraction of the picture's longest side (`0.008..=0.09`).
+    pub brush_size_frac: f32,
+    /// Freehand paint and blur strokes in rotated-picture pixel coordinates.
+    pub strokes: Vec<PictureStroke>,
 }
 
 impl PictureEdit {
+    /// Default RGBA brush color (vibrant red).
+    pub const DEFAULT_BRUSH_COLOR: [u8; 4] = [239, 68, 68, 255];
+    /// Default brush size relative to the picture's longest side.
+    pub const DEFAULT_BRUSH_SIZE_FRAC: f32 = 0.028;
+
     /// A whole, unturned picture from a staged attachment.
     pub fn new(
         target: crate::app::AttachmentId,
@@ -2595,6 +2666,26 @@ impl PictureEdit {
             height: height.max(1),
             crop: PictureCrop::full(width, height),
             turns: 0,
+            tool: PictureEditTool::Crop,
+            brush_color: Self::DEFAULT_BRUSH_COLOR,
+            brush_size_frac: Self::DEFAULT_BRUSH_SIZE_FRAC,
+            strokes: Vec::new(),
+        }
+    }
+
+    /// Reopens a previously edited picture preserving crop, rotation, and strokes.
+    pub fn from_origin(target: crate::app::AttachmentId, origin: PictureOrigin) -> Self {
+        Self {
+            target,
+            source: origin.source,
+            width: origin.width.max(1),
+            height: origin.height.max(1),
+            crop: origin.crop,
+            turns: origin.turns,
+            tool: PictureEditTool::Crop,
+            brush_color: Self::DEFAULT_BRUSH_COLOR,
+            brush_size_frac: Self::DEFAULT_BRUSH_SIZE_FRAC,
+            strokes: origin.strokes,
         }
     }
 
@@ -2607,7 +2698,7 @@ impl PictureEdit {
         }
     }
 
-    /// Turns the picture, carrying the selection round with it.
+    /// Turns the picture, carrying the selection and strokes round with it.
     pub fn turned(self, clockwise: bool) -> Self {
         let (width, height) = self.displayed_size();
         let crop = if clockwise {
@@ -2615,6 +2706,17 @@ impl PictureEdit {
         } else {
             self.crop.turned_counter_clockwise(width)
         };
+        let strokes = self
+            .strokes
+            .iter()
+            .map(|stroke| {
+                if clockwise {
+                    stroke.turned_clockwise(height)
+                } else {
+                    stroke.turned_counter_clockwise(width)
+                }
+            })
+            .collect();
         Self {
             turns: if clockwise {
                 (self.turns + 1) % 4
@@ -2622,25 +2724,26 @@ impl PictureEdit {
                 (self.turns + 3) % 4
             },
             crop,
+            strokes,
             ..self
         }
     }
 
-    /// The whole picture again, the way it started: no turn and nothing
-    /// cropped away. This is what the editor's Reset does, so it has to undo
-    /// the turn as well as the region.
+    /// The whole picture again, the way it started: no turn, no strokes, and
+    /// nothing cropped away.
     pub fn reset(self) -> Self {
         Self {
             crop: PictureCrop::full(self.width, self.height),
             turns: 0,
+            strokes: Vec::new(),
             ..self
         }
     }
 }
 
-/// Where a staged picture came from before it was cropped. Keeping it means
-/// cropping the same picture again opens on the original with its crop, so a
-/// second pass does not stack another lossy generation on the first.
+/// Where a staged picture came from before it was edited. Keeping it means
+/// editing the same picture again opens on the original with its crop and
+/// strokes, so a second pass does not stack another lossy generation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PictureOrigin {
     pub source: PictureSource,
@@ -2648,6 +2751,7 @@ pub struct PictureOrigin {
     pub height: u32,
     pub crop: PictureCrop,
     pub turns: u8,
+    pub strokes: Vec<PictureStroke>,
 }
 
 /// Media source type for the built-in sticker creator.
@@ -2705,6 +2809,8 @@ pub struct StickerDraft {
     pub trim_start: f32,
     /// Clip length in seconds (1.0..=6.0) when trimming a video sticker.
     pub trim_duration: f32,
+    /// Audio clip length in seconds (1.0..=60.0) when creating an audio sticker.
+    pub audio_duration: f32,
     /// True when the selected video has an audio track.
     pub has_audio: bool,
     /// User choice: include the video's audio track to build an audio sticker.
@@ -2730,9 +2836,9 @@ pub struct StickerDraft {
     pub live_preview_loading: bool,
     /// True while showing the real-time live preview instead of the crop box.
     pub live_preview_active: bool,
-    /// Parameters `(crop, start_tenths, duration_tenths, include_audio)` of the
+    /// Parameters `(crop, start_tenths, duration_tenths, audio_duration_tenths, include_audio)` of the
     /// currently rendered live preview so Replay can restart instantly without re-encoding.
-    pub live_preview_params: Option<(StickerCrop, i32, i32, bool)>,
+    pub live_preview_params: Option<(StickerCrop, i32, i32, i32, bool)>,
     /// Start timestamp (in tenths of a second) currently shown in `preview` for videos.
     pub preview_start_tenths: i32,
     /// True while a background frame extraction for the `Start` slider is in flight.
@@ -3342,6 +3448,8 @@ pub enum Action {
     },
     /// Mutes or unmutes video playback.
     ToggleVideoSound,
+    /// Sets video playback volume (`0.0..=1.0`).
+    SetVideoVolume(f32),
     /// Plays videos at the next of 1x, 1.5x and 2x.
     CycleVideoSpeed,
     /// Plays a downloaded video, or a motion photo's clip (`message` is then
@@ -4564,12 +4672,22 @@ mod tests {
 
     #[test]
     fn resetting_puts_the_picture_back_the_way_it_started() {
-        let edit = PictureEdit::new(0, PictureSource::File(PathBuf::from("photo.jpg")), 800, 600)
-            .turned(true)
-            .reset();
-        assert_eq!(edit.turns, 0, "the turn goes back too");
-        assert_eq!(edit.displayed_size(), (800, 600));
-        assert_eq!(edit.crop, PictureCrop::full(800, 600));
+        let mut edit =
+            PictureEdit::new(0, PictureSource::File(PathBuf::from("photo.jpg")), 800, 600);
+        edit.strokes.push(PictureStroke {
+            kind: PictureStrokeKind::Blur,
+            width: 24.0,
+            points: vec![[100.0, 50.0]],
+        });
+        let turned = edit.turned(true);
+        assert_eq!(turned.strokes[0].points, vec![[550.0, 100.0]]);
+        let back = turned.turned(false);
+        assert_eq!(back.strokes[0].points, vec![[100.0, 50.0]]);
+        let reset = back.reset();
+        assert_eq!(reset.turns, 0, "the turn goes back too");
+        assert_eq!(reset.displayed_size(), (800, 600));
+        assert_eq!(reset.crop, PictureCrop::full(800, 600));
+        assert!(reset.strokes.is_empty(), "strokes are cleared on reset");
     }
 
     use super::*;
