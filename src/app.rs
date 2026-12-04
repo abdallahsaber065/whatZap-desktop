@@ -3492,32 +3492,41 @@ impl App {
         })
     }
 
-    /// Group members sorted by name, then phone number, with our id last.
+    /// Group members sorted by role (owner first, then admins, then normal
+    /// members), and within each tier by display name, then phone number, with
+    /// our own entry last in its tier.
     pub fn participant_list(&self, chat: &Chat) -> Vec<(String, String)> {
         let me = self.me.as_deref();
-        let mut named = Vec::new();
-        let mut numbers = Vec::new();
-        for id in chat
+        let mut entries: Vec<(u8, u8, u8, String, String, String)> = chat
             .participants
             .iter()
-            .filter(|id| Some(id.as_str()) != me)
-        {
-            let name = self.display_name(id);
-            if name.starts_with('+') || name == "Unknown" {
-                numbers.push((id.clone(), name));
-            } else {
-                named.push((id.clone(), name));
-            }
-        }
-        named.sort_by_key(|(_, name)| name.trim_start_matches('~').to_lowercase());
-        numbers.sort_by(|a, b| a.1.cmp(&b.1));
-        named.extend(numbers);
-        if let Some(me) = me
-            && chat.participants.iter().any(|id| id == me)
-        {
-            named.push((me.to_owned(), "You".to_owned()));
-        }
-        named
+            .map(|id| {
+                let is_me = Some(id.as_str()) == me;
+                let role_rank = if chat.is_group_creator(id) {
+                    0
+                } else if chat.is_group_admin(id) {
+                    1
+                } else {
+                    2
+                };
+                let name = if is_me {
+                    "You".to_owned()
+                } else {
+                    self.display_name(id)
+                };
+                let is_me_rank = u8::from(is_me);
+                let is_number_rank = u8::from(!is_me && (name.starts_with('+') || name == "Unknown"));
+                let sort_key = name.trim_start_matches('~').to_lowercase();
+                (role_rank, is_me_rank, is_number_rank, sort_key, id.clone(), name)
+            })
+            .collect();
+        entries.sort_by(|a, b| {
+            (a.0, a.1, a.2, &a.3, &a.5).cmp(&(b.0, b.1, b.2, &b.3, &b.5))
+        });
+        entries
+            .into_iter()
+            .map(|(_, _, _, _, id, name)| (id, name))
+            .collect()
     }
 
     /// Group members matching the active composer mention query.
@@ -30012,6 +30021,63 @@ mod tests {
         assert!(
             app.mention_candidates(&chat, "\u{301}").is_empty(),
             "a lone accent offers nobody"
+        );
+    }
+
+    #[test]
+    fn participant_list_sorts_owner_then_admins_then_members() {
+        let mut app = app();
+        app.me = Some("me@s.whatsapp.net".into());
+        for (id, name) in [
+            ("owner@s.whatsapp.net", "Zara Owner"),
+            ("admin_b@s.whatsapp.net", "Mira Admin"),
+            ("admin_a@s.whatsapp.net", "Ada Admin"),
+            ("member_b@s.whatsapp.net", "Clara Member"),
+            ("member_a@s.whatsapp.net", "Alan Member"),
+        ] {
+            app.contacts.insert(
+                id.into(),
+                crate::model::Contact {
+                    id: id.into(),
+                    full_name: Some(name.into()),
+                    first_name: None,
+                    push_name: None,
+                },
+            );
+        }
+        let mut chat = Chat::new("1@g.us".into(), "Team".into());
+        chat.participants = vec![
+            "member_b@s.whatsapp.net".into(),
+            "admin_b@s.whatsapp.net".into(),
+            "me@s.whatsapp.net".into(),
+            "owner@s.whatsapp.net".into(),
+            "member_a@s.whatsapp.net".into(),
+            "admin_a@s.whatsapp.net".into(),
+        ];
+        chat.group_settings = Some(crate::model::GroupSettings {
+            admins: vec![
+                "owner@s.whatsapp.net".into(),
+                "admin_a@s.whatsapp.net".into(),
+                "admin_b@s.whatsapp.net".into(),
+            ],
+            super_admins: vec!["owner@s.whatsapp.net".into()],
+            ..Default::default()
+        });
+        let ids: Vec<String> = app
+            .participant_list(&chat)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(
+            ids,
+            vec![
+                "owner@s.whatsapp.net",
+                "admin_a@s.whatsapp.net",
+                "admin_b@s.whatsapp.net",
+                "member_a@s.whatsapp.net",
+                "member_b@s.whatsapp.net",
+                "me@s.whatsapp.net",
+            ]
         );
     }
 

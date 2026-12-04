@@ -1749,15 +1749,11 @@ fn members(app: &mut App, ui: &mut egui::Ui, shown: &Shown, window: f32, _photo:
 
     let mut chosen: Option<(String, crate::group_admin::MemberChange)> = None;
     let mut toggled_selection: Option<String> = None;
-    // Guarantee at least 7–8 members are immediately visible (14 in full view)
-    // without the outer ScrollArea squashing the inner virtualized list down to
-    // 1–3 rows; groups with <= cap members render inline with no inner scrollbar.
+    // Show between 6 and 10 members before requiring inner scrolling; groups
+    // with fewer members render inline with no empty trailing space.
     let row_height = 34.0;
-    let cap_rows = if app.settings.info_full_view {
-        ((window * 0.72) / row_height).floor().clamp(10.0, 18.0)
-    } else {
-        ((window * 0.55) / row_height).floor().clamp(7.0, 10.0)
-    };
+    let factor = if app.settings.info_full_view { 0.72 } else { 0.55 };
+    let cap_rows = ((window * factor) / row_height).floor().clamp(6.0, 10.0);
     let shown_rows = (filtered.len() as f32).clamp(1.0, cap_rows);
     let list_height = row_height * shown_rows;
     let mut open = None;
