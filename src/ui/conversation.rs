@@ -12256,6 +12256,7 @@ fn video(
                             locale: view.locale,
                             accent: view.palette.accent,
                             expanded: false,
+                            show_window_button: true,
                         },
                         &message.id,
                         path,
@@ -12384,6 +12385,8 @@ pub(crate) struct VideoControls<'a> {
     pub accent: Color32,
     /// Whether the video covers the window; its button then puts it back.
     pub expanded: bool,
+    /// Whether to show the expand/minimize button at the right end of the bar.
+    pub show_window_button: bool,
 }
 
 /// Play/pause, the time, a seek bar, a sound switch, and the switch between
@@ -12434,53 +12437,55 @@ pub(crate) fn video_controls(
             path: path.to_owned(),
         });
     }
-    let window =
-        Rect::from_center_size(pos2(bar.right() - 18.0, bar.center().y), Vec2::splat(26.0));
-    ui.ctx()
-        .data_mut(|data| data.insert_temp(egui::Id::unique(("video-window", message)), window));
-    theme::paint_icon(
-        ui,
-        if controls.expanded {
-            Icon::Minimize
+    let right_anchor = if controls.show_window_button {
+        let window =
+            Rect::from_center_size(pos2(bar.right() - 18.0, bar.center().y), Vec2::splat(26.0));
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(egui::Id::unique(("video-window", message)), window));
+        theme::paint_icon(
+            ui,
+            if controls.expanded {
+                Icon::Minimize
+            } else {
+                Icon::Maximize
+            },
+            window,
+            16.0,
+            Color32::WHITE,
+        );
+        let tooltip = if controls.expanded {
+            crate::i18n::gettext(controls.locale, "Back to the message (Esc)")
         } else {
-            Icon::Maximize
-        },
-        window,
-        16.0,
-        Color32::WHITE,
-    );
-    let tooltip = if controls.expanded {
-        crate::i18n::gettext(controls.locale, "Back to the message (Esc)")
+            crate::i18n::gettext(controls.locale, "Fill the window")
+        };
+        if ui
+            .interact(window, id.with("window"), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(tooltip.as_ref())
+            .clicked()
+        {
+            actions.push(if controls.expanded {
+                Action::CloseImagePreview
+            } else {
+                expand_video_action(message, path)
+            });
+        }
+        window.left()
     } else {
-        crate::i18n::gettext(controls.locale, "Fill the window")
+        bar.right() - 6.0
     };
-    if ui
-        .interact(window, id.with("window"), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(tooltip.as_ref())
-        .clicked()
-    {
-        actions.push(if controls.expanded {
-            Action::CloseImagePreview
-        } else {
-            expand_video_action(message, path)
-        });
-    }
     let show_volume_bar = controls.expanded || bar.width() >= 290.0;
     let vol_width = if show_volume_bar { 56.0 } else { 0.0 };
     let vol_rect = if show_volume_bar {
         Some(Rect::from_center_size(
-            pos2(window.left() - 6.0 - vol_width / 2.0, bar.center().y),
+            pos2(right_anchor - 6.0 - vol_width / 2.0, bar.center().y),
             vec2(vol_width, 20.0),
         ))
     } else {
         None
     };
-    let sound_right = vol_rect.map_or(window.left() - 2.0, |r| r.left() - 2.0);
-    let sound = Rect::from_center_size(
-        pos2(sound_right - 13.0, bar.center().y),
-        Vec2::splat(26.0),
-    );
+    let sound_right = vol_rect.map_or(right_anchor - 2.0, |r| r.left() - 2.0);
+    let sound = Rect::from_center_size(pos2(sound_right - 13.0, bar.center().y), Vec2::splat(26.0));
     let muted = controls.player.muted();
     let effective_vol = controls.player.effective_volume();
     theme::paint_icon(

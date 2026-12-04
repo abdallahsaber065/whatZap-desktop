@@ -6800,7 +6800,7 @@ impl App {
             ),
             Refusal::UnsupportedViewOnce => crate::i18n::gettext(
                 self.locale,
-                "Not sent: view-once mode is available for one photo at a time.",
+                "Not sent: view-once mode is available for one photo or video at a time.",
             ),
         };
         self.toast_error(message.into_owned());
@@ -13631,7 +13631,16 @@ impl App {
                 .video
                 .message()
                 .is_some_and(|message| message.starts_with("status-video-"));
-        if self.video.message().is_some() && !status_video && self.video_chat != self.open_chat {
+        let pending_video = !self.pending.is_empty()
+            && self
+                .video
+                .message()
+                .is_some_and(|message| message.starts_with("pending-video-"));
+        if self.video.message().is_some()
+            && !status_video
+            && !pending_video
+            && self.video_chat != self.open_chat
+        {
             self.video.stop();
         }
         // The viewer shows the open chat's media, and leaves with it.
@@ -13647,7 +13656,8 @@ impl App {
         }
         // Larger frames while the viewer shows the clip, the bubble's size
         // otherwise. Only a clip on the viewer plays while it is open.
-        self.video.set_expanded(self.image_preview.is_some() || on_status);
+        self.video
+            .set_expanded(self.image_preview.is_some() || on_status || pending_video);
         let active_msg = self.video.message().map(str::to_owned);
         if let Some(crate::video::Notice::Unsupported(path)) = self.video.poll(ctx) {
             if status_video {

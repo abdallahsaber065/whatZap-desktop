@@ -18964,8 +18964,13 @@ async fn file_outbound_attachment(
     let mut content = prepared.content;
     let thumbnail = if prepared.message.is_view_once() {
         let once = crate::model::OnceMedia::of(&content)
-            .filter(|kind| *kind == crate::model::OnceMedia::Photo)
-            .ok_or_else(|| "View once is only available for photos".to_owned())?;
+            .filter(|kind| {
+                matches!(
+                    kind,
+                    crate::model::OnceMedia::Photo | crate::model::OnceMedia::Video
+                )
+            })
+            .ok_or_else(|| "View once is only available for photos and videos".to_owned())?;
         if let PreparedData::File {
             path,
             move_temp: true,

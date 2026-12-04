@@ -6222,3 +6222,6 @@ msgstr "Visto por {count}"
 
 msgid "No block signals (contact may be offline)"
 msgstr "Nenhum sinal de bloqueio (o contato pode estar offline)"
+
+msgid "Not sent: view-once mode is available for one photo or video at a time."
+msgstr "Não enviado: o modo visualização única está disponível para uma foto ou vídeo por vez."

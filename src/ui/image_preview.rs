@@ -1021,6 +1021,7 @@ fn video(
                 locale: app.locale,
                 accent: palette.accent,
                 expanded: true,
+                show_window_button: true,
             },
             message,
             path,
