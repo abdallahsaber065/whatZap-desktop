@@ -761,9 +761,7 @@ fn deliver(
             let _ = events.send(event);
         }) {
             Ok(handle) => handle,
-            Err(error)
-                if matches!(error, Error::Busy | Error::Stopped | Error::Delivery) =>
-            {
+            Err(Error::Busy | Error::Stopped | Error::Delivery) => {
                 match get_or_init_client(true).and_then(|fresh| {
                     fresh.show_with(build_notification(), move |event| {
                         let _ = events_retry.send(event);
@@ -807,10 +805,10 @@ fn deliver(
                     }
                     Some(Event::Failed(error)) => {
                         log::warn!("native notification delivery failed: {error}");
-                        if matches!(error, Error::Busy | Error::Stopped | Error::Delivery) {
-                            if let Ok(mut guard) = notification_client_slot().lock() {
-                                *guard = None;
-                            }
+                        if matches!(error, Error::Busy | Error::Stopped | Error::Delivery)
+                            && let Ok(mut guard) = notification_client_slot().lock()
+                        {
+                            *guard = None;
                         }
                         failed();
                         return;

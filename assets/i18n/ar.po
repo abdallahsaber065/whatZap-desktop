@@ -5263,3 +5263,159 @@ msgstr "{names} و{last} يكتبون الآن…"
 
 msgid "Group"
 msgstr "مجموعة"
+
+msgid "Pop out call window"
+msgstr "فتح المكالمة في نافذة منفصلة"
+
+msgid "Return to main window"
+msgstr "العودة إلى النافذة الرئيسية"
+
+msgid "Keep on top"
+msgstr "تثبيت في المقدمة"
+
+msgid "Unpin from top"
+msgstr "إلغاء التثبيت في المقدمة"
+
+msgid "Paint"
+msgstr "رسم"
+
+msgid "Blur"
+msgstr "تمويه"
+
+msgid "Brush size"
+msgstr "حجم الفرشاة"
+
+msgid "Blur size"
+msgstr "حجم التمويه"
+
+msgid "Undo"
+msgstr "تراجع"
+
+msgid "White"
+msgstr "أبيض"
+
+msgid "Black"
+msgstr "أسود"
+
+msgid "Cyan"
+msgstr "سماوي"
+
+msgid "Community"
+msgstr "مجتمع"
+
+msgid "Community group"
+msgstr "مجموعة مجتمع"
+
+msgid "Community: {name}"
+msgstr "المجتمع: {name}"
+
+msgid "Groups in this community"
+msgstr "المجموعات في هذا المجتمع"
+
+msgid "Groups in {name}"
+msgstr "المجموعات في {name}"
+
+msgid "Who can see this status:"
+msgstr "من يمكنه رؤية هذه الحالة:"
+
+msgid "Except…"
+msgstr "باستثناء…"
+
+msgid "Only with…"
+msgstr "المشاركة فقط مع…"
+
+msgid "Filter contacts…"
+msgstr "تصفية جهات الاتصال…"
+
+msgid "No contacts found"
+msgstr "لم يتم العثور على جهات اتصال"
+
+msgid "Excluded contacts: {count}"
+msgstr "جهات الاتصال المستثناة: {count}"
+
+msgid "Selected contacts: {count}"
+msgstr "جهات الاتصال المحددة: {count}"
+
+msgid "Select at least one contact who can see this status."
+msgstr "اختر جهة اتصال واحدة على الأقل لمشاركة الحالة معها."
+
+msgid "Type something before posting a status"
+msgstr "اكتب شيئًا قبل نشر الحالة"
+
+msgid "Viewed by {count}"
+msgstr "شاهدها {count}"
+
+msgid "No views yet"
+msgstr "لا توجد مشاهدات بعد"
+
+msgid "Status saved to {path}"
+msgstr "تم حفظ الحالة في {path}"
+
+msgid "Volume: {pct}%"
+msgstr "مستوى الصوت: {pct}%"
+
+msgid "Video loop ({s}s)"
+msgstr "تكرار الفيديو ({s} ث)"
+
+msgid "Audio duration ({s}s · up to 60s)"
+msgstr "مدة الصوت ({s} ث · حتى 60 ث)"
+
+msgid "Not sent: view-once mode is available for one photo or video at a time."
+msgstr "لم يُرسل: وضع العرض لمرة واحدة متاح لصورة أو فيديو واحد في كل مرة."
+
+msgid "Send as view once (can only be opened once)"
+msgstr "إرسال للعرض لمرة واحدة (يمكن فتحه مرة واحدة فقط)"
+
+msgid "Check privacy & delivery signals"
+msgstr "فحص إشارات الخصوصية والتسليم"
+
+msgid "Checking signals…"
+msgstr "جارٍ فحص الإشارات…"
+
+msgid "Connect to WhatsApp to check privacy & delivery signals."
+msgstr "اتصل بواتساب لفحص إشارات الخصوصية والتسليم."
+
+msgid "Strong signals observed (not proof)"
+msgstr "تم رصد إشارات قوية (ليس دليلاً قاطعًا)"
+
+msgid "Strong signals observed for {name} (not proof)"
+msgstr "تم رصد إشارات قوية لـ {name} (ليس دليلاً قاطعًا)"
+
+msgid "Multiple signals observed (not proof)"
+msgstr "تم رصد عدة إشارات (ليس دليلاً قاطعًا)"
+
+msgid "Multiple signals observed for {name} (not proof)"
+msgstr "تم رصد عدة إشارات لـ {name} (ليس دليلاً قاطعًا)"
+
+msgid "Some signals observed (not proof)"
+msgstr "تم رصد بعض الإشارات (ليس دليلاً قاطعًا)"
+
+msgid "No block signals observed"
+msgstr "لم يتم رصد إشارات حظر"
+
+msgid "No block signals observed for {name}"
+msgstr "لم يتم رصد إشارات حظر لـ {name}"
+
+msgid "No block signals (contact has no profile photo)"
+msgstr "لا توجد إشارات حظر (جهة الاتصال ليس لديها صورة ملف شخصي)"
+
+msgid "No block signals (contact may be offline)"
+msgstr "لا توجد إشارات حظر (قد تكون جهة الاتصال غير متصلة)"
+
+msgid "Reminder set for {time}"
+msgstr "تم ضبط التذكير في {time}"
+
+msgid "Reminder: {chat}"
+msgstr "تذكير: {chat}"
+
+msgid "Scheduled message sent to {chat}"
+msgstr "تم إرسال الرسالة المجدولة إلى {chat}"
+
+msgid "Set chat wallpaper"
+msgstr "تعيين خلفية الدردشة"
+
+msgid "Chat wallpaper updated"
+msgstr "تم تحديث خلفية الدردشة"
+
+msgid "Wallpaper image applied to this chat"
+msgstr "تم تطبيق صورة الخلفية على هذه الدردشة"

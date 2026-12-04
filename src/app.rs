@@ -10208,12 +10208,13 @@ impl App {
                         crate::gb::resolve_downloads_dir(self.settings.download_folder.as_deref());
                     let tx = self.gb.ensure_bg_channel();
                     let waker = self.waker.clone();
+                    let locale = self.locale;
                     std::thread::spawn(move || {
                         let event = match crate::gb::save_status_media(&entry, &dest_dir) {
-                            Ok(saved) => crate::gb::GbBgEvent::ToastOk(format!(
-                                "Status salvo em {}",
-                                saved.display()
-                            )),
+                            Ok(saved) => crate::gb::GbBgEvent::ToastOk(
+                                crate::i18n::gettext(locale, "Status saved to {path}")
+                                    .replace("{path}", &saved.display().to_string()),
+                            ),
                             Err(err) => crate::gb::GbBgEvent::ToastErr(err),
                         };
                         let _ = tx.send(event);
@@ -15462,7 +15463,10 @@ impl App {
                             .gb
                             .set_chat_wallpaper_image(&account_id, &chat, path);
                         self.mark_settings_dirty();
-                        self.toast("Imagem de papel de parede aplicada nesta conversa");
+                        self.toast(crate::i18n::gettext(
+                            self.locale,
+                            "Wallpaper image applied to this chat",
+                        ));
                     }
                     crate::gb::GbBgEvent::EmojiDirPicked(path) => {
                         self.settings.gb.emoji_custom_dir = Some(path.clone());

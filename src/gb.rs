@@ -1067,12 +1067,12 @@ impl Default for GbSettings {
             auto_reply_rules: Vec::new(),
             quick_replies: vec![
                 QuickReply {
-                    shortcut: "/oi".into(),
-                    text: "Hi! I will reply shortly.".into(),
+                    shortcut: "/hi".into(),
+                    text: "Hello! I'll reply soon.".into(),
                 },
                 QuickReply {
-                    shortcut: "/ocupado".into(),
-                    text: "Estou ocupado agora, te retorno assim que puder.".into(),
+                    shortcut: "/busy".into(),
+                    text: "I'm busy right now, I'll get back to you as soon as I can.".into(),
                 },
             ],
             translator_enabled: true,
@@ -1846,12 +1846,12 @@ impl GbRuntimeState {
                 changed = true;
             }
             if changed {
-                entry.viewers.sort_by(|a, b| b.viewed_at.cmp(&a.viewed_at));
+                entry.viewers.sort_by_key(|a| std::cmp::Reverse(a.viewed_at));
             }
             return changed;
         }
         entry.viewers.push(viewer);
-        entry.viewers.sort_by(|a, b| b.viewed_at.cmp(&a.viewed_at));
+        entry.viewers.sort_by_key(|a| std::cmp::Reverse(a.viewed_at));
         true
     }
 
@@ -2222,7 +2222,7 @@ mod tests {
             id: "st1".into(),
             sender: "5511@s.whatsapp.net".into(),
             sender_name: Some("Ana".into()),
-            timestamp: 100,
+            timestamp: crate::util::now(),
             kind: StatusKind::Text,
             text: Some("Bom dia".into()),
             media_path: None,
@@ -2592,7 +2592,7 @@ mod tests {
             id: "st-new".into(),
             sender: "5511@s.whatsapp.net".into(),
             sender_name: Some("Ana".into()),
-            timestamp: 100,
+            timestamp: crate::util::now(),
             kind: StatusKind::Image,
             text: None,
             media_path: None,

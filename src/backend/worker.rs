@@ -15051,8 +15051,8 @@ impl Worker {
         let summary = {
             let kind_tag = match status_kind {
                 crate::gb::StatusKind::Text => "Status",
-                crate::gb::StatusKind::Image => "Status · Foto",
-                crate::gb::StatusKind::Video => "Status · Vídeo",
+                crate::gb::StatusKind::Image => "Status · Photo",
+                crate::gb::StatusKind::Video => "Status · Video",
             };
             match status_text
                 .as_deref()

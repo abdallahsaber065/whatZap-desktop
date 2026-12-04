@@ -1459,8 +1459,7 @@ const FFMPEG_STREAM_FPS: f64 = 30.0;
 fn run_ffmpeg_raw_stream(
     path: &Path,
     from: Duration,
-    out_w: u32,
-    out_h: u32,
+    (out_w, out_h): (u32, u32),
     hwaccel: bool,
     clock_ms: &AtomicU64,
     frames: &SyncSender<Delivery>,
@@ -1575,13 +1574,13 @@ fn decode_via_ffmpeg(
         return false;
     }
     if matches!(
-        run_ffmpeg_raw_stream(path, from, out_w, out_h, true, clock_ms, frames, waker),
+        run_ffmpeg_raw_stream(path, from, (out_w, out_h), true, clock_ms, frames, waker),
         Ok(n) if n > 0
     ) {
         return true;
     }
     matches!(
-        run_ffmpeg_raw_stream(path, from, out_w, out_h, false, clock_ms, frames, waker),
+        run_ffmpeg_raw_stream(path, from, (out_w, out_h), false, clock_ms, frames, waker),
         Ok(n) if n > 0
     )
 }

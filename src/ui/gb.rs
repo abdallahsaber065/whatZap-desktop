@@ -3662,7 +3662,7 @@ fn status_audience_controls(
                 name.to_lowercase().contains(&query) || id.to_lowercase().contains(&query)
             });
         }
-        candidates.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+        candidates.sort_by_key(|a| a.1.to_lowercase());
         Frame::new()
             .fill(palette.panel)
             .stroke(Stroke::new(1.0, palette.outline))
