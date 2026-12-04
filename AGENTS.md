@@ -1,8 +1,111 @@
-# ZapFast agent guide
+# WhatZap Desktop agent guide
 
-ZapFast is a small native WhatsApp client: Rust, egui, and the
-[whatsapp-rust](https://github.com/oxidezap/whatsapp-rust) library for the
-protocol. These notes are for coding agents and new contributors.
+WhatZap Desktop (`abdallahsaber065/whatzap-desktop`, maintained by Abdallah Saber)
+is a native desktop WhatsApp client built on Rust, egui, and
+[whatsapp-rust](https://github.com/oxidezap/whatsapp-rust), forked from ZapFast
+and enhanced with additional desktop capabilities. These notes are for coding
+agents and contributors.
+
+## WhatZap Desktop direction & engineering standards
+
+The rules in this section take precedence over inherited upstream defaults below.
+
+### Brand, repository & documentation
+- **Identity**: User-facing app name is **WhatZap Desktop**; canonical GitHub
+  repository is `abdallahsaber065/whatzap-desktop`. Never leak upstream fork
+  names (such as `ZapFast Plus`) into window titles, notifications, toasts,
+  installers (`packaging/windows/whatzap-desktop.wxs`), or updater configuration
+  (`src/updates.rs`).
+- **Balanced documentation**: Keep `README.md` concise and closely aligned with
+  the core product overview. Summarize broad capabilities cleanly (for example,
+  list supported locale codes or counts rather than over-emphasizing any single
+  language or incremental change).
+
+### UI/UX & design direction
+- **Native Official-WhatsApp-inspired workspace**: Prefer cohesive, non-modal
+  two-pane layouts (such as the Status sidebar + central stage, categorized
+  Settings tabs, and clean Contact/Group Info sidebars) over cluttered modal
+  takeovers or redundant stacked button lists.
+- **Inline, contextual actions**: Place lightweight actions directly beside the
+  element they affect (such as an inline copy icon beside a phone number,
+  compact action tiles, or organized grouped cards) instead of verbose vertical
+  lists of full-width buttons.
+- **Generous scannable previews**: Interactive lists (such as Group Info member
+  lists) should show a comfortable number of rows (at least 6–7 items via
+  `min_scrolled_height`) before requiring scrolling or expansion. Media
+  thumbnails in info panels must load crisply at usable resolution and open
+  directly into the full viewer on click.
+- **Modern controls & neutral diagnostics**: Use consistent Lucide icons, clear
+  visual grouping, readable chip borders, and non-accusatory observational
+  wording for heuristic checks (manual user-triggered checks only; no silent
+  background probing or accusatory badges).
+
+### Localization (i18n), typography & BiDi/RTL
+- **English source keys only**: Never introduce hardcoded non-English strings
+  in `src/`. Route every user-facing label, description, tooltip, hint, and
+  toast through `gettext`, `pgettext`, or `ngettext`.
+- **Keep active catalogs complete & duplicate-free**: Whenever new user-facing
+  strings are added, translate them across actively maintained catalogs (such as
+  `assets/i18n/ar.po`) and verify zero duplicate `(msgctxt, msgid)` entries.
+- **Static multi-weight script fonts**: Prefer bundled static fonts per weight
+  (Regular/Medium/SemiBold/Bold, such as static IBM Plex Sans Arabic for Arabic)
+  over variable fonts that rasterize poorly in egui. Every font family entry in
+  `src/theme.rs` must reference an existing `FontData` key (verified by
+  `theme::tests::every_font_family_entry_exists_in_font_data`).
+- **RTL & BiDi safety everywhere**: Always use `theme::hint_text` for
+  `TextEdit::hint_text` and `theme::text` / `theme::paint_text` for painted text
+  so RTL strings render in proper visual order. In `src/bidi.rs`, any vertex
+  repacking for RTL glyphs must preserve exact per-glyph vertex counts across
+  multi-glyph ligatures and filter triangle indices safely to prevent dropped
+  glyph bodies or stray screen-spanning artifacts. Inspect UI changes in both
+  LTR and RTL locales.
+
+### Background behavior & multi-account isolation
+- **Background reliability**: Features like automatic media download must honor
+  user rules and run on incoming messages even when the window is closed to the
+  tray or a different chat is open, never solely when opening a chat.
+- **Strict per-account isolation**: Scope media rules, auto-download state,
+  wallpapers, scheduled messages, reminders, privacy overrides, and worker
+  configs strictly by `AccountId` so multi-account sessions never bleed state.
+
+### Code modernization & zero-warning standard
+- **Zero warnings policy**: Research best practices before modernizing, and
+  keep `cargo clippy --locked --all-targets --all-features -- -D warnings`
+  passing with 0 warnings and 0 deprecations.
+- **Modern egui & Rust idioms**: Prefer `ui.scope_id()` over `ui.id()`,
+  `egui::Id::unique(...)` / `IdSalt::new(...)` over `egui::Id::new(...)`,
+  `egui::Role::*` over `egui::WidgetType::*`, `as_chunks`, `sort_by_key`, and
+  collapsible `if let`.
+
+### Live visual dev inspection & build caches
+- **Inspect visually before finishing**: Build with `--features demo` and
+  capture live headless screenshots under Xvfb (`--demo --demo-size 1200x760
+  --demo-page "<tokens>" --demo-shot "<scratch-path>" --demo-shot-delay 1200`)
+  to verify layout, typography, RTL alignment, icons, and visual regressions
+  across affected screens (e.g. `ar`, `rtl`, `settings`, `downloads`, `info`,
+  `group-info`, `crop`, `call-video`).
+- **Never commit screenshots**: Save inspection captures in scratch/artifact
+  directories outside the repo so `.github/scripts/check-review-evidence.py`
+  always passes.
+- **Retain `target/` build caches**: Never run `cargo clean`; keep local Cargo
+  build caches warm for fast iterative compilation and dev inspection.
+
+### Integrating upstream changes
+- When syncing with upstream (`crmne/zapfast` or `lucasapolinarioo/zapfast-plus`),
+  selectively cherry-pick valuable features and bug fixes, adapt UI to match
+  WhatZap Desktop's design direction and branding, skip upstream-only CI/AUR/
+  donation chores, modernize any deprecated APIs, translate new strings, and
+  verify with tests and live screenshots.
+
+### Push & release confirmation
+- **Confirm before pushing or releasing**: Commit verified work cleanly on
+  `main`, but do not push to `origin` or create/publish a GitHub release until
+  the user confirms.
+- When cutting a release on `abdallahsaber065/whatzap-desktop`: bump `version`
+  in `Cargo.toml` and only the `zapfast` package entry in `Cargo.lock`, update
+  Flatpak metainfo and `packaging/release-notes/vX.Y.Z.md` (plain language, no
+  em dashes), push `main`, tag `vX.Y.Z`, and verify the GitHub Actions release
+  workflow succeeds.
 
 ## Product boundaries
 
