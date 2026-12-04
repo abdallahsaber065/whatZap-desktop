@@ -22,6 +22,12 @@ use crate::ui::widgets;
 const SURFACE: &str = "zapfast-call-surface";
 /// Padding between the window edge and everything the surface draws.
 const PADDING: f32 = 24.0;
+/// Tighter padding inside the detached floating call window.
+const POPOUT_PADDING: f32 = 14.0;
+/// Initial size of the detached floating call window.
+const POPOUT_DEFAULT_SIZE: Vec2 = vec2(520.0, 380.0);
+/// Smallest size the detached floating call window allows.
+const POPOUT_MIN_SIZE: Vec2 = vec2(320.0, 240.0);
 /// The round controls along the bottom.
 const CONTROL: f32 = 56.0;
 /// The gap between them.
@@ -32,12 +38,17 @@ const PREVIEW_SHARE: f32 = 0.24;
 /// because the picture is not themed.
 const VIDEO_SCRIM: Color32 = Color32::from_black_alpha(150);
 
-/// Draws the call surface over the window, when a call wants the screen.
-/// A call the reader stepped away from is drawn by [`strip`] instead.
+/// Draws the call surface over the window, when a call wants the screen, or
+/// in a detached floating window when popped out. A call the reader stepped
+/// away from is drawn by [`strip`] instead.
 pub fn show(app: &mut App, ctx: &egui::Context) {
     let Some(call) = app.call.clone() else {
         return;
     };
+    if app.call_popout_open() {
+        popout(app, ctx, &call);
+        return;
+    }
     if app.call_surface_hidden {
         return;
     }
@@ -88,12 +99,73 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 if call.phase == CallPhase::Incoming {
                     ringing(ui, app, &call, &who, &palette, inner);
                 } else if call.group.is_some() && !people.is_empty() {
-                    group_live(ui, app, &call, &who, &palette, inner);
+                    group_live(ui, app, &call, &who, &palette, inner, false);
                 } else {
-                    live(ui, app, &call, &peer, picture, &palette, inner);
+                    live(ui, app, &call, &peer, picture, &palette, inner, false);
                 }
             });
         });
+}
+
+/// Draws the ongoing call in a separate floating OS window that can be moved,
+/// resized, and pinned on top independently of the main window.
+fn popout(app: &mut App, ctx: &egui::Context, call: &CallUpdate) {
+    let palette = app.palette;
+    let peer = app.call_name();
+    let picture = app.call_avatar();
+    let people = app.call_people();
+    let me = app.call_self();
+    let caller = app.call_caller_name();
+    let title = if peer.is_empty() {
+        format!("{} — WhatZap Desktop", gettext(app.locale, "Call"))
+    } else {
+        format!("{peer} — WhatZap Desktop")
+    };
+    let level = if app.call_popout_always_on_top {
+        egui::WindowLevel::AlwaysOnTop
+    } else {
+        egui::WindowLevel::Normal
+    };
+    let builder = egui::ViewportBuilder::default()
+        .with_title(title)
+        .with_inner_size(POPOUT_DEFAULT_SIZE)
+        .with_min_inner_size(POPOUT_MIN_SIZE)
+        .with_resizable(true)
+        .with_decorations(true)
+        .with_window_level(level);
+    let backdrop = if call.video && call.remote_video && app.call_remote_frame.is_some() {
+        Color32::BLACK
+    } else {
+        palette.window
+    };
+    ctx.show_viewport_immediate(App::call_popout_viewport_id(), builder, |ui, _class| {
+        if ui.ctx().input(|i| i.viewport().close_requested()) {
+            // Closing the floating window docks the call back into the main
+            // window instead of hanging up.
+            app.actions.push(Action::DockCallWindow);
+        }
+        egui::CentralPanel::default()
+            .frame(Frame::new().fill(backdrop))
+            .show(ui, |ui| {
+                let screen = ui.max_rect();
+                let inner = screen.shrink(POPOUT_PADDING);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+                    let picture = picture.as_deref();
+                    let who = Who {
+                        peer: &peer,
+                        picture,
+                        caller: caller.as_deref(),
+                        people: &people,
+                        me: me.as_ref(),
+                    };
+                    if call.group.is_some() && !people.is_empty() {
+                        group_live(ui, app, call, &who, &palette, inner, true);
+                    } else {
+                        live(ui, app, call, &peer, picture, &palette, inner, true);
+                    }
+                });
+            });
+    });
 }
 
 /// The strip a call keeps at the bottom of the window while the reader is
@@ -139,6 +211,21 @@ pub fn strip(app: &mut App, ui: &mut egui::Ui) {
                     {
                         app.actions.push(Action::HangupCall);
                     }
+                    if !app.call_popped_out && call.phase != CallPhase::Incoming {
+                        let pop_out = gettext(locale, "Pop out call window").into_owned();
+                        if theme::icon_button(
+                            ui,
+                            Icon::ExternalLink,
+                            15.0,
+                            palette.on_accent,
+                            palette.on_accent,
+                            &pop_out,
+                        )
+                        .clicked()
+                        {
+                            app.actions.push(Action::PopOutCallWindow);
+                        }
+                    }
                     let back = gettext(locale, "Return to the call").into_owned();
                     let response = ui.add(
                         egui::Button::new(
@@ -160,6 +247,7 @@ pub fn strip(app: &mut App, ui: &mut egui::Ui) {
 }
 
 /// A call that is up, coming up, or just over.
+#[allow(clippy::too_many_arguments)]
 fn live(
     ui: &mut egui::Ui,
     app: &mut App,
@@ -168,9 +256,10 @@ fn live(
     picture: Option<&std::path::Path>,
     palette: &Palette,
     area: Rect,
+    popout: bool,
 ) {
     let locale = app.locale;
-    let screen = area.expand(PADDING);
+    let screen = area.expand(if popout { POPOUT_PADDING } else { PADDING });
     // The peer's picture fills the window when there is one, and everything
     // else is drawn over it.
     let remote = (call.video && call.remote_video)
@@ -267,7 +356,7 @@ fn live(
         });
     }
 
-    corner_buttons(ui, app, call, area, remote.is_some());
+    corner_buttons(ui, app, call, area, remote.is_some(), popout);
 
     let controls_row = bottom_row(ui, area, CONTROL, |ui| controls(ui, app, call, palette));
     if app.call_devices_open && call.phase.is_live() {
@@ -278,14 +367,16 @@ fn live(
     }
 }
 
-/// Stepping back to the chat and full screen, along the top: neither ends
-/// the call. Over a picture they are white, as the plate's words are.
+/// Stepping back to the chat, popping out, always-on-top, and full screen,
+/// along the top: none ends the call. Over a picture they are white, as the
+/// plate's words are.
 fn corner_buttons(
     ui: &mut egui::Ui,
     app: &mut App,
     call: &CallUpdate,
     area: Rect,
     over_picture: bool,
+    popout: bool,
 ) {
     let locale = app.locale;
     let palette = app.palette;
@@ -295,30 +386,89 @@ fn corner_buttons(
         (palette.secondary, palette.text)
     };
     let corner = Rect::from_min_size(area.min, vec2(area.width(), 40.0));
-    // Clear of the caption buttons ZapFast draws over the window's corners.
-    let room = super::caption_room(ui.ctx(), corner, 120.0);
-    let corner = Rect::from_min_max(
-        egui::pos2(corner.left() + room.left, corner.top() + room.top),
-        egui::pos2(corner.right() - room.right, corner.bottom() + room.top),
-    );
+    let corner = if popout {
+        // The detached window has native OS decorations, so no custom caption inset.
+        corner
+    } else {
+        // Clear of the caption buttons ZapFast draws over the window's corners.
+        let room = super::caption_room(ui.ctx(), corner, 120.0);
+        Rect::from_min_max(
+            egui::pos2(corner.left() + room.left, corner.top() + room.top),
+            egui::pos2(corner.right() - room.right, corner.bottom() + room.top),
+        )
+    };
     ui.scope_builder(egui::UiBuilder::new().max_rect(corner), |ui| {
         ui.horizontal(|ui| {
             if call.phase.is_live() {
-                let back = gettext(locale, "Hide the call screen").into_owned();
-                if theme::icon_button(ui, Icon::ArrowLeft, 20.0, corner_tint, corner_hover, &back)
+                if popout {
+                    let dock = gettext(locale, "Return to main window").into_owned();
+                    if theme::icon_button(
+                        ui,
+                        Icon::ArrowLeft,
+                        20.0,
+                        corner_tint,
+                        corner_hover,
+                        &dock,
+                    )
                     .clicked()
-                {
-                    app.actions.push(Action::LeaveCallSurface);
+                    {
+                        app.actions.push(Action::DockCallWindow);
+                    }
+                } else {
+                    let back = gettext(locale, "Hide the call screen").into_owned();
+                    if theme::icon_button(
+                        ui,
+                        Icon::ArrowLeft,
+                        20.0,
+                        corner_tint,
+                        corner_hover,
+                        &back,
+                    )
+                    .clicked()
+                    {
+                        app.actions.push(Action::LeaveCallSurface);
+                    }
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let (icon, tip) = if app.call_fullscreen {
-                    (Icon::Minimize, gettext(locale, "Exit full screen"))
+                if popout {
+                    let (icon, tip, tint) = if app.call_popout_always_on_top {
+                        (
+                            Icon::PinOff,
+                            gettext(locale, "Unpin from top"),
+                            palette.accent,
+                        )
+                    } else {
+                        (Icon::Pin, gettext(locale, "Keep on top"), corner_tint)
+                    };
+                    if theme::icon_button(ui, icon, 18.0, tint, corner_hover, &tip).clicked() {
+                        app.actions.push(Action::ToggleCallPopoutAlwaysOnTop);
+                    }
                 } else {
-                    (Icon::Maximize, gettext(locale, "Full screen"))
-                };
-                if theme::icon_button(ui, icon, 18.0, corner_tint, corner_hover, &tip).clicked() {
-                    app.actions.push(Action::ToggleCallFullscreen);
+                    let (icon, tip) = if app.call_fullscreen {
+                        (Icon::Minimize, gettext(locale, "Exit full screen"))
+                    } else {
+                        (Icon::Maximize, gettext(locale, "Full screen"))
+                    };
+                    if theme::icon_button(ui, icon, 18.0, corner_tint, corner_hover, &tip).clicked()
+                    {
+                        app.actions.push(Action::ToggleCallFullscreen);
+                    }
+                    if call.phase.is_live() && call.phase != CallPhase::Incoming {
+                        let pop_out = gettext(locale, "Pop out call window").into_owned();
+                        if theme::icon_button(
+                            ui,
+                            Icon::ExternalLink,
+                            18.0,
+                            corner_tint,
+                            corner_hover,
+                            &pop_out,
+                        )
+                        .clicked()
+                        {
+                            app.actions.push(Action::PopOutCallWindow);
+                        }
+                    }
                 }
             });
         });
@@ -341,6 +491,10 @@ fn own_preview(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Pa
             &image,
         );
         egui::Image::new((texture, size))
+            .uv(mirror_uv_x(Rect::from_min_max(
+                egui::pos2(0.0, 0.0),
+                egui::pos2(1.0, 1.0),
+            )))
             .corner_radius(CornerRadius::same(12))
             .paint_at(ui, at);
         ui.painter().rect_stroke(
@@ -937,6 +1091,7 @@ fn group_live(
     who: &Who<'_>,
     palette: &Palette,
     area: Rect,
+    popout: bool,
 ) {
     let locale = app.locale;
     // The group's name and how the call is going, over the tiles.
@@ -954,7 +1109,7 @@ fn group_live(
             );
         });
     });
-    corner_buttons(ui, app, call, area, false);
+    corner_buttons(ui, app, call, area, false, popout);
 
     let controls_row = bottom_row(ui, area, CONTROL, |ui| controls(ui, app, call, palette));
     let mut bottom = controls_row.top() - 20.0;
@@ -1030,7 +1185,7 @@ fn group_live(
                     if let Some(kept) = kept {
                         app.call_member_textures.insert(person.id.clone(), kept);
                     }
-                    video_tile(ui, &person.name, texture, image_size(&image), rect);
+                    video_tile(ui, &person.name, texture, image_size(&image), rect, false);
                 }
                 None => person_tile(ui, locale, palette, person, rect),
             },
@@ -1043,7 +1198,7 @@ fn group_live(
                     "zapfast-call-local",
                     &image,
                 );
-                video_tile(ui, &you, texture, image_size(&image), rect);
+                video_tile(ui, &you, texture, image_size(&image), rect, true);
                 if call.muted {
                     muted_badge(ui, palette, rect);
                 }
@@ -1120,9 +1275,18 @@ fn notes_height(call: &CallUpdate) -> f32 {
 /// A member's tile while their camera is on: the picture fills it, cropped
 /// to its shape as WhatsApp's grid does, with their name on a plate in the
 /// corner.
-fn video_tile(ui: &mut egui::Ui, name: &str, texture: egui::TextureId, size: Vec2, rect: Rect) {
+fn video_tile(
+    ui: &mut egui::Ui,
+    name: &str,
+    texture: egui::TextureId,
+    size: Vec2,
+    rect: Rect,
+    mirror_x: bool,
+) {
+    let uv = cover_uv(size, rect.size());
+    let uv = if mirror_x { mirror_uv_x(uv) } else { uv };
     egui::Image::new((texture, rect.size()))
-        .uv(cover_uv(size, rect.size()))
+        .uv(uv)
         .corner_radius(CornerRadius::same(14))
         .paint_at(ui, rect);
     let label = theme::button_label(ui, name, theme::semibold(13.0), Color32::WHITE);
@@ -1165,6 +1329,14 @@ fn cover_uv(image: Vec2, tile: Vec2) -> Rect {
             egui::pos2(1.0, (1.0 + keep) / 2.0),
         )
     }
+}
+
+/// Flips a texture region horizontally while leaving its crop and vertical range unchanged.
+fn mirror_uv_x(uv: Rect) -> Rect {
+    Rect::from_min_max(
+        egui::pos2(uv.max.x, uv.min.y),
+        egui::pos2(uv.min.x, uv.max.y),
+    )
 }
 
 /// One person's tile on a group call: their picture and name, dimmed while
@@ -1302,6 +1474,15 @@ fn call_texture(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mirroring_uv_reverses_only_the_horizontal_range() {
+        let crop = Rect::from_min_max(egui::pos2(0.2, 0.1), egui::pos2(0.8, 0.9));
+        assert_eq!(
+            mirror_uv_x(crop),
+            Rect::from_min_max(egui::pos2(0.8, 0.1), egui::pos2(0.2, 0.9))
+        );
+    }
 
     #[test]
     fn tiles_fill_the_room_without_overlapping() {

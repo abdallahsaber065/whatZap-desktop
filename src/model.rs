@@ -3161,6 +3161,12 @@ pub enum Action {
     /// Takes the call surface full screen, or leaves full screen again. The window moves; the call
     /// does not.
     ToggleCallFullscreen,
+    /// Detaches the ongoing call into a separate floating window.
+    PopOutCallWindow,
+    /// Returns the popped-out call window back to the main application window.
+    DockCallWindow,
+    /// Toggles always-on-top mode for the popped-out call window.
+    ToggleCallPopoutAlwaysOnTop,
     /// Creates and opens a chat for a contact without one.
     StartChat {
         id: ChatId,

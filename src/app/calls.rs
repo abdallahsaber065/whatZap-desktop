@@ -47,6 +47,19 @@ impl App {
         self.call.as_ref().is_some_and(|call| call.phase.is_live())
     }
 
+    /// The viewport id of the detached floating call window.
+    pub fn call_popout_viewport_id() -> egui::ViewportId {
+        egui::ViewportId::from_hash_of("zapfast-call-popout")
+    }
+
+    /// Whether the detached floating call window should be shown right now.
+    pub fn call_popout_open(&self) -> bool {
+        self.call_popped_out
+            && self.call.is_some()
+            && !self.call_is_private()
+            && !self.app_lock.is_locked()
+    }
+
     /// Whether the full call screen is what the reader is looking at: a call
     /// the reader has not stepped away from. A ringing call is answered, not
     /// stepped away from, and a finished one is only saying how it ended.
@@ -223,6 +236,7 @@ impl App {
     pub(super) fn hide_private_call(&mut self) {
         if self.call_is_private() {
             self.call_surface_hidden = true;
+            self.call_popped_out = false;
             // No picture lingers for the strip to lift.
             self.drop_call_frames();
         }
@@ -250,12 +264,17 @@ impl App {
         }
         if let Some(image) = local {
             self.call_local_frame = Some(image);
+            self.call_video_dirty = true;
         }
         match (remote, from) {
             (Some(image), Some(member)) => {
                 self.call_member_frames.insert(member, image);
+                self.call_video_dirty = true;
             }
-            (Some(image), None) => self.call_remote_frame = Some(image),
+            (Some(image), None) => {
+                self.call_remote_frame = Some(image);
+                self.call_video_dirty = true;
+            }
             (None, _) => {}
         }
     }
@@ -349,18 +368,25 @@ impl App {
                 // take down or say farewell to.
                 self.call = None;
                 self.call_account = None;
+                self.call_popped_out = false;
                 return;
             }
             self.call_surface_until = Some(Instant::now() + CALL_FAREWELL);
             self.drop_call_frames();
             // How a call ended is the reason the surface lingers, but a locked
             // chat still says nothing: its farewell stays behind the bar.
-            self.call_surface_hidden = self.call_is_private();
+            if self.call_is_private() {
+                self.call_popped_out = false;
+                self.call_surface_hidden = true;
+            } else {
+                self.call_surface_hidden = self.call_popped_out;
+            }
         } else {
             self.call_surface_until = None;
             // A call that has just begun takes the screen, unless its chat is
             // locked: then it waits in the bar under the folder's name.
             if !was_live {
+                self.call_popped_out = false;
                 self.call_surface_hidden = self.call_is_private();
             }
         }
@@ -455,6 +481,7 @@ impl App {
         self.call_surface_until = None;
         self.call_placed = None;
         self.call_rings = None;
+        self.call_popped_out = false;
         self.drop_call_frames();
         self.sync_call_tone();
         self.request_call_repaint();
@@ -653,6 +680,7 @@ impl App {
             self.call_surface_until = None;
             self.call = None;
             self.call_account = None;
+            self.call_popped_out = false;
             self.drop_call_frames();
         }
         if let Some(placed) = self.call_placed
@@ -674,13 +702,29 @@ impl App {
             self.set_call_fullscreen(ctx, false);
         }
         self.sync_call_tone();
+        let popout_open = self.call_popout_open();
+        let popout_id = Self::call_popout_viewport_id();
         if let Some(until) = self.call_surface_until {
             // The farewell goes on time even with nothing else to draw.
-            ctx.request_repaint_after(until.saturating_duration_since(now));
+            let wait = until.saturating_duration_since(now);
+            ctx.request_repaint_after(wait);
+            if popout_open {
+                ctx.request_repaint_after_for(wait, popout_id);
+            }
         }
         if self.call.as_ref().is_some_and(|call| call.phase.is_live()) {
             // The duration changes every second.
-            ctx.request_repaint_after(Duration::from_millis(500));
+            let tick = Duration::from_millis(500);
+            ctx.request_repaint_after(tick);
+            if popout_open {
+                ctx.request_repaint_after_for(tick, popout_id);
+            }
+        }
+        if self.call_video_dirty {
+            self.call_video_dirty = false;
+            if popout_open {
+                ctx.request_repaint_of(popout_id);
+            }
         }
     }
 
@@ -733,6 +777,7 @@ impl App {
             // own: it asks for the code instead.
             Action::ReturnToCall if self.call.is_some() => {
                 if !self.call_is_private() {
+                    self.call_popped_out = false;
                     self.call_surface_hidden = false;
                 } else if self.call_account.as_ref() == Some(&self.account().id) {
                     self.apply(Action::OpenLockedFolder, ctx);
@@ -743,6 +788,39 @@ impl App {
                 if self.call.is_some() {
                     let fullscreen = !self.call_fullscreen;
                     self.set_call_fullscreen(ctx, fullscreen);
+                }
+            }
+            Action::PopOutCallWindow => {
+                if self
+                    .call
+                    .as_ref()
+                    .is_some_and(|call| call.phase.is_live() && call.phase != CallPhase::Incoming)
+                    && !self.call_is_private()
+                {
+                    self.set_call_fullscreen(ctx, false);
+                    self.call_popped_out = true;
+                    self.call_surface_hidden = true;
+                    ctx.request_repaint_of(Self::call_popout_viewport_id());
+                }
+            }
+            Action::DockCallWindow => {
+                self.call_popped_out = false;
+                if self.call.is_some() && !self.call_is_private() {
+                    self.call_surface_hidden = false;
+                }
+            }
+            Action::ToggleCallPopoutAlwaysOnTop => {
+                self.call_popout_always_on_top = !self.call_popout_always_on_top;
+                if self.call_popout_open() {
+                    let level = if self.call_popout_always_on_top {
+                        egui::WindowLevel::AlwaysOnTop
+                    } else {
+                        egui::WindowLevel::Normal
+                    };
+                    ctx.send_viewport_cmd_to(
+                        Self::call_popout_viewport_id(),
+                        egui::ViewportCommand::WindowLevel(level),
+                    );
                 }
             }
             other => return Some(other),
@@ -760,6 +838,7 @@ impl App {
             self.call_rings = None;
             self.call_cancel = None;
             self.call_placed = None;
+            self.call_popped_out = false;
             self.drop_call_frames();
             self.sync_call_tone();
         }
@@ -1551,5 +1630,82 @@ mod tests {
         app.chats[0].muted_until = Some(crate::util::now() + 3600);
         app.handle_call_update(update(1, CallPhase::Incoming));
         assert_eq!(app.call_tone(), None, "a muted chat does not ring");
+    }
+
+    #[test]
+    fn pop_out_call_window_detaches_pins_and_docks_back() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = app(directory.path());
+        let ctx = egui::Context::default();
+
+        // An incoming ringing call cannot be popped out before answering.
+        app.handle_call_update(update(1, CallPhase::Incoming));
+        app.apply(Action::PopOutCallWindow, &ctx);
+        assert!(!app.call_popped_out);
+        assert!(!app.call_popout_open());
+
+        // An active video call can pop out, exiting main-window full screen.
+        let mut active = update(1, CallPhase::Active);
+        active.video = true;
+        app.handle_call_update(active);
+        app.apply(Action::ToggleCallFullscreen, &ctx);
+        assert!(app.call_fullscreen);
+
+        app.apply(Action::PopOutCallWindow, &ctx);
+        assert!(app.call_popped_out);
+        assert!(app.call_popout_open());
+        assert!(
+            app.call_surface_hidden,
+            "main window stays usable for chats"
+        );
+        assert!(!app.call_fullscreen, "main window leaves full screen");
+
+        // Always-on-top toggles cleanly.
+        assert!(!app.call_popout_always_on_top);
+        app.apply(Action::ToggleCallPopoutAlwaysOnTop, &ctx);
+        assert!(app.call_popout_always_on_top);
+        app.apply(Action::ToggleCallPopoutAlwaysOnTop, &ctx);
+        assert!(!app.call_popout_always_on_top);
+
+        // Docking returns the call to the main window.
+        app.apply(Action::DockCallWindow, &ctx);
+        assert!(!app.call_popped_out);
+        assert!(!app.call_popout_open());
+        assert!(!app.call_surface_hidden);
+
+        // Returning from the bottom strip also docks back if popped out.
+        app.apply(Action::PopOutCallWindow, &ctx);
+        assert!(app.call_popout_open());
+        app.apply(Action::ReturnToCall, &ctx);
+        assert!(!app.call_popped_out);
+        assert!(!app.call_surface_hidden);
+
+        // Hanging up closes the pop-out window.
+        app.apply(Action::PopOutCallWindow, &ctx);
+        assert!(app.call_popout_open());
+        app.apply(Action::HangupCall, &ctx);
+        assert!(!app.call_popped_out);
+        assert!(!app.call_popout_open());
+    }
+
+    #[test]
+    fn locking_a_private_chat_closes_the_popout_call_window() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = app(directory.path());
+        let ctx = egui::Context::default();
+        app.chats[0].locked = true;
+        app.settings.set_chat_lock_code(Some("test-code"));
+        app.apply(Action::UnlockLockedFolder("test-code".into()), &ctx);
+
+        let mut active = update(1, CallPhase::Active);
+        active.video = true;
+        app.handle_call_update(active);
+        app.apply(Action::PopOutCallWindow, &ctx);
+        assert!(app.call_popout_open());
+
+        app.close_locked_folder();
+        assert!(!app.call_popped_out);
+        assert!(!app.call_popout_open());
+        assert!(app.call_surface_hidden);
     }
 }
